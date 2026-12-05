@@ -1,0 +1,32 @@
+name: daily-slips
+on:
+  schedule: [{cron: "0 6 * * *"}]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - name: Fill in finished results
+        run: python tracker.py
+        continue-on-error: true
+      - name: Build today's slips
+        run: python main.py today
+        env:
+          FOOTBALL_DATA_KEY: ${{ secrets.FOOTBALL_DATA_KEY }}
+          ODDS_API_KEY: ${{ secrets.ODDS_API_KEY }}
+          ODDS_REGIONS: uk
+      - name: Publish dashboard data
+        run: |
+          git config user.name "slip-bot"
+          git config user.email "bot@users.noreply.github.com"
+          git add docs/slips.json
+          if [ -f tracker/picks.csv ]; then git add tracker/picks.csv; fi
+          git commit -m "slips $(date -u +%F)" || exit 0
+          git push
