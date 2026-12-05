@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Slip Engine Dashboard</title>
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--tx:#14181f;--mut:#667085;--bd:#e3e6eb;--ac:#0f766e;--wa:#b45309;--bad:#b42318}
+@media(prefers-color-scheme:dark){:root{--bg:#0f1318;--card:#171c23;--tx:#e8ebf0;--mut:#9aa4b2;--bd:#262d37;--ac:#2dd4bf;--wa:#fbbf24;--bad:#f87171}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--tx);font:15px/1.5 system-ui,-apple-system,Segoe UI,sans-serif;padding:max(16px,env(safe-area-inset-top)) 16px 24px;max-width:860px;margin-inline:auto}
+h1{font-size:22px;margin:0}.mut{color:var(--mut);font-size:13px}
+.top{display:flex;justify-content:space-between;align-items:flex-end;gap:10px;flex-wrap:wrap}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin:14px 0}
+.stat,.card{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:12px}
+.stat b{display:block;font-size:22px}
+.tabs{display:flex;gap:6px;flex-wrap:wrap;margin:12px 0}
+.tabs button{background:var(--card);color:var(--tx);border:1px solid var(--bd);border-radius:99px;padding:7px 14px;cursor:pointer;font-size:14px}
+.tabs button.on{background:var(--ac);color:#fff;border-color:var(--ac)}
+@media(prefers-color-scheme:dark){.tabs button.on{color:#04201d}}
+.ctl{display:flex;gap:14px;flex-wrap:wrap;align-items:center;margin-bottom:8px}
+select{background:var(--card);color:var(--tx);border:1px solid var(--bd);border-radius:8px;padding:5px 8px;max-width:100%}
+input{background:var(--card);color:var(--tx);border:1px solid var(--bd);border-radius:8px;padding:5px 8px;width:90px}
+.card{margin:10px 0}
+.hd{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;font-weight:600}
+.leg{display:flex;justify-content:space-between;gap:10px;padding:8px 0;border-top:1px solid var(--bd)}
+.leg:first-of-type{border-top:0}
+.pill{font-size:11px;border:1px solid var(--bd);border-radius:99px;padding:1px 8px;color:var(--mut);margin-left:6px}
+.ok{color:var(--ac);font-weight:600}.wa{color:var(--wa)}.bad{color:var(--bad)}
+.bar{height:5px;background:var(--bd);border-radius:3px;margin-top:4px;width:90px}.bar i{display:block;height:100%;background:var(--ac);border-radius:3px}
+.warn{border-left:4px solid var(--wa)}
+.empty{padding:24px;text-align:center;color:var(--mut)}
+</style></head><body>
+<div class="top"><div><h1>Slip Engine</h1><div class="mut" id="sub">Loading…</div></div>
+<label class="mut">Bankroll <input id="bank" type="number" min="0" value="1000"></label></div>
+<div class="stats" id="stats"></div>
+<div class="tabs" id="tabs"></div>
+<div class="card" id="finder" style="display:none">
+<div class="ctl"><label>Market <select id="fm"></select></label><label>League <select id="fl"></select></label></div>
+<div class="ctl"><label>Min chance % <input id="fp" type="number" min="0" max="100" value="70"></label><label>Slip size <input id="fn" type="number" min="1" max="10" value="3"></label><label>List order <select id="fs"><option value="p">Most likely first</option><option value="t">Kickoff time</option></select></label></div>
+<div class="mut">Pick a market and the page lists today’s matches where the model thinks it is most likely, strongest first, with a ready slip from the top few.</div></div>
+<div class="ctl mut"><label>Min win chance % <input id="minp" type="number" min="0" max="100" value="0"></label>
+<label><input type="checkbox" id="pricedOnly" style="width:auto"> Bookmaker-priced only</label></div>
+<div id="list"></div>
+<div class="card warn mut">Probabilities from a statistical model, not guarantees. Bookmakers keep a margin and multi-leg slips lose more often than single bets. Check the live price on your betting site before staking, and only stake what you can afford to lose.</div>
+
+<script>
+const MARKETS=["Home win","Draw","Away win","Home or Draw","Draw or Away","Home or Away","Over 1.5","Under 1.5","Over 2.5","Under 2.5","Over 3.5","Under 3.5","BTTS Yes","BTTS No"];
+const SAMPLE={date:"sample",generated:new Date().toISOString(),bank:1000,matches:3,
+banker:[{kind:"Banker",win_prob:.55,odds:1.9,priced:false,stake:0,legs:[
+{match:"Bayern v Mainz",market:"Over 1.5",p:.9,odds:null,fair:1.11,edge:null},
+{match:"Inter v Torino",market:"Home or Draw",p:.89,odds:null,fair:1.12,edge:null},
+{match:"PSV v Utrecht",market:"Over 1.5",p:.82,odds:1.2,fair:1.22,edge:-.02}]}],
+value:[{kind:"Value",win_prob:.2,odds:7.1,priced:true,stake:12.4,legs:[
+{match:"Lyon v Nantes",market:"Home win",p:.5,odds:1.95,fair:2,edge:.07},
+{match:"Girona v Getafe",market:"BTTS Yes",p:.52,odds:2.0,fair:1.92,edge:.04},
+{match:"Sevilla v Osasuna",market:"Under 2.5",p:.62,odds:1.7,fair:1.61,edge:.05}]}],
+singles:[],coverage:[{match:"Bayern v Mainz",market:"Over 1.5",p:.9,odds:null,fair:1.11,edge:null},{match:"Inter v Torino",market:"Home or Draw",p:.89,odds:null,fair:1.12,edge:null}],
+notes:["Sample data shown: run main.py to generate docs/slips.json"],skipped:[]};
+SAMPLE.legs=[["Bayern v Mainz","Bundesliga"],["Inter v Torino","Serie A"],["Chelsea v Liverpool","Premier League"],["Leeds v Ipswich","Premier League"]].flatMap(([m,l],i)=>MARKETS.map((k,j)=>({match:m,league:l,market:k,p:[.5,.25,.25,.75,.5,.75,.9,.1,.6,.4,.35,.65,.55,.45][j]-i*.04,odds:null,edge:null})));
+SAMPLE.legs.forEach((x,i)=>{x.fair=1/x.p;x.kickoff=["2026-12-05T12:30:00Z","2026-12-05T15:00:00Z","2026-12-05T17:30:00Z","2026-12-05T20:00:00Z"][Math.floor(i/MARKETS.length)]});
+SAMPLE.banker[0].legs.forEach((l,i)=>l.kickoff=["2026-12-05T15:00:00Z","2026-12-05T12:30:00Z","2026-12-05T17:30:00Z"][i]);
+let D=SAMPLE,tab="banker";
+const $=i=>document.getElementById(i),esc=s=>String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const pc=x=>Math.round(x*100)+"%",f2=x=>(+x).toFixed(2);
+const TABS=[["banker","Banker slips"],["value","Value slips"],["singles","Singles"],["coverage","All matches"],["finder","Market finder"]];
+function ko(s){if(!s||String(s).length<11)return"";const t=new Date(s);if(isNaN(t))return"";return t.toLocaleString([],{weekday:"short",hour:"2-digit",minute:"2-digit",hour12:false})}
+function leg(l){const e=l.edge==null?"":` <span class="${l.edge>=0?"ok":"bad"}">edge ${(l.edge*100).toFixed(1)}%</span>`;
+ return `<div class="leg"><div><b>${esc(l.market)}</b> <span class="mut">${esc(l.match)}${l.league?" · "+esc(l.league):""}</span>${ko(l.kickoff)?`<span class="pill">KO ${ko(l.kickoff)}</span>`:""}
+ <div class="mut">${l.odds?"Odds "+f2(l.odds):"Fair odds "+f2(l.fair)+" (no price)"}${e}</div></div>
+ <div style="text-align:right"><b>${pc(l.p)}</b><div class="bar"><i style="width:${l.p*100}%"></i></div></div></div>`}
+function slip(s,bank){const first=s.legs.map(l=>l.kickoff).filter(k=>k&&String(k).length>10).sort()[0];const stake=s.stake?(s.stake*bank/(D.bank||1000)).toFixed(2):0;
+ return `<div class="card"><div class="hd"><span>${esc(s.kind)}<span class="pill">${s.legs.length} leg${s.legs.length>1?"s":""}</span>${first&&ko(first)?`<span class="pill">first KO ${ko(first)}</span>`:""}${s.priced?"":'<span class="pill">fair odds</span>'}</span>
+ <span>${pc(s.win_prob)} win · ${f2(s.odds)}x</span></div>${s.legs.map(leg).join("")}
+ <div class="mut" style="margin-top:6px">${stake>0?`<span class="ok">Suggested stake ${stake}</span> (quarter-Kelly, capped)`:s.priced?'<span class="wa">No positive edge, skip</span>':"Add live odds to check value"}</div></div>`}
+function render(){
+ const bank=+$("bank").value||0,minp=(+$("minp").value||0)/100,po=$("pricedOnly").checked;
+ $("sub").textContent=`${D.date} · ${D.matches} matches analysed · updated ${new Date(D.generated).toLocaleString()}`;
+ const n=k=>(D[k]||[]).length;
+ const best=(D.value||[]).concat(D.singles||[]).reduce((m,s)=>Math.max(m,...s.legs.map(l=>l.edge||0)),0);
+ $("stats").innerHTML=[["Matches",D.matches],["Banker slips",n("banker")],["Leagues",new Set((D.legs||[]).map(l=>l.league)).size],["Markets checked",(D.legs||[]).length]].map(([a,b])=>`<div class="stat"><span class="mut">${a}</span><b>${b}</b></div>`).join("");
+ $("tabs").innerHTML=TABS.map(([k,t])=>`<button class="${k==tab?"on":""}" onclick="tab='${k}';render()">${t}${k=="finder"?"":" ("+n(k)+")"}</button>`).join("");
+ $("finder").style.display=tab=="finder"?"block":"none";
+ let h="";
+ if(tab=="finder"){
+  const mk=$("fm").value,lg=$("fl").value,fp=(+$("fp").value||0)/100,N=Math.max(1,+$("fn").value||3);
+  let L=(D.legs||[]).filter(l=>(mk=="*"||l.market==mk)&&(lg=="*"||l.league==lg)&&l.p>=fp&&(!po||l.odds));
+  if(mk=="*"){const b={};L.forEach(l=>{if(!b[l.match]||l.p>b[l.match].p)b[l.match]=l});L=Object.values(b)}
+  const byP=[...L].sort((a,b)=>b.p-a.p),top0=byP.slice(0,N);
+  if($("fs").value=="t")L.sort((a,b)=>String(a.kickoff).localeCompare(String(b.kickoff))||b.p-a.p);else L=byP;
+  const rest=L.filter(l=>!top0.includes(l));
+  if(L.length){const top=top0,P=top.reduce((a,l)=>a*l.p,1),O=top.reduce((a,l)=>a*l.fair,1);
+   h=`<div class="card"><div class="hd"><span>Top ${top.length} · ${mk=="*"?"best market per match":esc(mk)}</span><span>${pc(P)} win · ${f2(O)}x fair</span></div>${top.map(leg).join("")}<div class="mut" style="margin-top:6px">Real bookmaker odds will be lower than fair odds once their margin is added. Only bet if the price you are offered is higher than the fair odds.</div></div>`;
+   if(rest.length)h+=`<div class="mut" style="margin:8px 0">${rest.length} more match${rest.length>1?"es":""} meeting your filter${$("fs").value=="t"?" (by kickoff time)":""}:</div>`+rest.map(l=>`<div class="card">${leg(l)}</div>`).join("")}
+ }
+ else if(tab=="coverage"){h=(D.coverage||[]).filter(l=>l.p>=minp&&(!po||l.odds)).map(l=>`<div class="card">${leg(l)}</div>`).join("")}
+ else{h=(D[tab]||[]).filter(s=>s.win_prob>=minp&&(!po||s.priced)).map(s=>slip(s,bank)).join("")}
+ if(!h)h=`<div class="empty">${tab=="value"?"Value picks are switched off: backtests on three leagues found no profitable edge over the bookmakers. Use the Banker slips and compare prices on your betting site.":tab=="finder"?"No match meets this filter today. Lower the minimum chance or try another market.":"Nothing to show with these filters."}</div>`;
+ if(D.notes&&D.notes.length)h+=`<div class="card mut"><b>News adjustments</b><br>${D.notes.map(esc).join("<br>")}</div>`;
+ if(D.skipped&&D.skipped.length)h+=`<div class="card mut">Skipped: ${D.skipped.map(esc).join(", ")}</div>`;
+ $("list").innerHTML=h}
+function setup(){
+ const fm=$("fm"),fl=$("fl"),m0=fm.value,l0=fl.value,lgs=[...new Set((D.legs||[]).map(l=>l.league).filter(Boolean))].sort();
+ fm.innerHTML=`<option value="*">Any market (best per match)</option>`+MARKETS.map(k=>`<option>${k}</option>`).join("");
+ fl.innerHTML=`<option value="*">All leagues</option>`+lgs.map(k=>`<option>${esc(k)}</option>`).join("");
+ if(m0)fm.value=m0;if(l0)fl.value=l0}
+["bank","minp","pricedOnly","fm","fl","fp","fn","fs"].forEach(i=>$(i).addEventListener("input",render));
+fetch("slips.json?"+Date.now()).then(r=>r.ok?r.json():Promise.reject()).then(j=>{D=j;$("bank").value=j.bank||1000}).catch(()=>{}).finally(()=>{setup();render()});
+</script></body></html>
