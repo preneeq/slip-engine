@@ -26,7 +26,9 @@ def log(day, res):
     pd.DataFrame(keep + rows, columns=COLS).to_csv(FILE, index=False)
 
 def settle():
+    os.makedirs(DIR, exist_ok=True)                      # the folder does not exist yet on a fresh copy (e.g. on GitHub)
     df = _read(); cache, n = {}, 0
+    if df.empty: print("No picks saved yet, nothing to settle."); return df
     for idx, r in df[df["result"].isna()].iterrows():
         day = pd.to_datetime(r["date"]).date()
         if day >= dt.date.today() or r["league"] not in data_csv.LEAGUE_MAP: continue
