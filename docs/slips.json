@@ -1,13 +1,185 @@
 {
- "date": "2026-12-15",
- "generated": "2026-12-15T07:29:56.934991Z",
+ "date": "2026-12-16",
+ "generated": "2026-12-16T06:32:45.753876Z",
  "bank": 1000,
- "matches": 0,
- "legs": [],
- "banker": [],
+ "matches": 1,
+ "legs": [
+  {
+   "league": "Greek Super League",
+   "match": "Atromitos v AEK",
+   "kickoff": "2026-12-16T17:00:00Z",
+   "market": "Home win",
+   "p": 0.15810922223633647,
+   "odds": 5.79,
+   "fair": 6.324741756715701,
+   "edge": -0.08454760325161181
+  },
+  {
+   "league": "Greek Super League",
+   "match": "Atromitos v AEK",
+   "kickoff": "2026-12-16T17:00:00Z",
+   "market": "Draw",
+   "p": 0.21488666637493983,
+   "odds": 4.26,
+   "fair": 4.653615865840527,
+   "edge": -0.08458280124275641
+  },
+  {
+   "league": "Greek Super League",
+   "match": "Atromitos v AEK",
+   "kickoff": "2026-12-16T17:00:00Z",
+   "market": "Away win",
+   "p": 0.6270041113887236,
+   "odds": 1.46,
+   "fair": 1.5948858736909146,
+   "edge": -0.08457399737246363
+  },
+  {
+   "league": "Greek Super League",
+   "match": "Atromitos v AEK",
+   "kickoff": "2026-12-16T17:00:00Z",
+   "market": "Home or Draw",
+   "p": 0.3729958886112763,
+   "odds": null,
+   "fair": 2.680994698690007,
+   "edge": null
+  },
+  {
+   "league": "Greek Super League",
+   "match": "Atromitos v AEK",
+   "kickoff": "2026-12-16T17:00:00Z",
+   "market": "Draw or Away",
+   "p": 0.8418907777636634,
+   "odds": null,
+   "fair": 1.1878025349752925,
+   "edge": null
+  },
+  {
+   "league": "Greek Super League",
+   "match": "Atromitos v AEK",
+   "kickoff": "2026-12-16T17:00:00Z",
+   "market": "Home or Away",
+   "p": 0.7851133336250601,
+   "odds": null,
+   "fair": 1.2737014608868706,
+   "edge": null
+  },
+  {
+   "league": "Greek Super League",
+   "match": "Atromitos v AEK",
+   "kickoff": "2026-12-16T17:00:00Z",
+   "market": "Over 1.5",
+   "p": 0.9001331463213176,
+   "odds": null,
+   "fair": 1.1109467572512137,
+   "edge": null
+  },
+  {
+   "league": "Greek Super League",
+   "match": "Atromitos v AEK",
+   "kickoff": "2026-12-16T17:00:00Z",
+   "market": "Under 1.5",
+   "p": 0.09986685367868242,
+   "odds": null,
+   "fair": 10.013332383710212,
+   "edge": null
+  },
+  {
+   "league": "Greek Super League",
+   "match": "Atromitos v AEK",
+   "kickoff": "2026-12-16T17:00:00Z",
+   "market": "Over 2.5",
+   "p": 0.7132729929621725,
+   "odds": null,
+   "fair": 1.4019877520485815,
+   "edge": null
+  },
+  {
+   "league": "Greek Super League",
+   "match": "Atromitos v AEK",
+   "kickoff": "2026-12-16T17:00:00Z",
+   "market": "Under 2.5",
+   "p": 0.2867270070378275,
+   "odds": null,
+   "fair": 3.48763798126652,
+   "edge": null
+  },
+  {
+   "league": "Greek Super League",
+   "match": "Atromitos v AEK",
+   "kickoff": "2026-12-16T17:00:00Z",
+   "market": "Over 3.5",
+   "p": 0.5042172234533562,
+   "odds": null,
+   "fair": 1.983272195961603,
+   "edge": null
+  },
+  {
+   "league": "Greek Super League",
+   "match": "Atromitos v AEK",
+   "kickoff": "2026-12-16T17:00:00Z",
+   "market": "Under 3.5",
+   "p": 0.4957827765466438,
+   "odds": null,
+   "fair": 2.0170123838618643,
+   "edge": null
+  },
+  {
+   "league": "Greek Super League",
+   "match": "Atromitos v AEK",
+   "kickoff": "2026-12-16T17:00:00Z",
+   "market": "BTTS Yes",
+   "p": 0.6643804136340307,
+   "odds": null,
+   "fair": 1.5051617709953187,
+   "edge": null
+  },
+  {
+   "league": "Greek Super League",
+   "match": "Atromitos v AEK",
+   "kickoff": "2026-12-16T17:00:00Z",
+   "market": "BTTS No",
+   "p": 0.33561958636596934,
+   "odds": null,
+   "fair": 2.9795638890680562,
+   "edge": null
+  }
+ ],
+ "banker": [
+  {
+   "kind": "Banker",
+   "legs": [
+    {
+     "league": "Greek Super League",
+     "match": "Atromitos v AEK",
+     "kickoff": "2026-12-16T17:00:00Z",
+     "market": "Over 1.5",
+     "p": 0.9001331463213176,
+     "odds": null,
+     "fair": 1.1109467572512137,
+     "edge": null
+    }
+   ],
+   "win_prob": 0.9001331463213176,
+   "odds": 1.1109467572512137,
+   "priced": false,
+   "stake": 0
+  }
+ ],
  "value": [],
  "singles": [],
- "coverage": [],
+ "coverage": [
+  {
+   "league": "Greek Super League",
+   "match": "Atromitos v AEK",
+   "kickoff": "2026-12-16T17:00:00Z",
+   "market": "Over 1.5",
+   "p": 0.9001331463213176,
+   "odds": null,
+   "fair": 1.1109467572512137,
+   "edge": null
+  }
+ ],
  "notes": [],
  "skipped": []
 }
