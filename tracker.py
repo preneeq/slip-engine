@@ -1,7 +1,8 @@
 """Results tracker. Slips are saved automatically by main.py (folder: tracker/picks.csv).
 Run   python tracker.py   a few days later: it fills in finished results and prints how the slips really performed."""
 import os, datetime as dt, pandas as pd
-import data_csv
+import data_csv, data as data_api
+from config import LEAGUES
 from backtest_odds import won
 
 DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "tracker"); FILE = os.path.join(DIR, "picks.csv")
@@ -31,8 +32,9 @@ def settle():
     if df.empty: print("No picks saved yet, nothing to settle."); return df
     for idx, r in df[df["result"].isna()].iterrows():
         day = pd.to_datetime(r["date"]).date()
-        if day >= dt.date.today() or r["league"] not in data_csv.LEAGUE_MAP: continue
-        if (r["league"], day) not in cache: cache[(r["league"], day)] = data_csv.history(r["league"], day)
+        api = os.environ.get("PROVIDER") == "apifootball"
+        if day >= dt.date.today() or r["league"] not in (LEAGUES if api else data_csv.LEAGUE_MAP): continue
+        if (r["league"], day) not in cache: cache[(r["league"], day)] = (data_api.results if api else data_csv.history)(r["league"], day)
         h = cache[(r["league"], day)]; home, away = str(r["match"]).split(" v ", 1)
         hit = h[(h["home"] == home) & (h["away"] == away) & ((h["date"].dt.normalize() - pd.Timestamp(day)).abs() <= pd.Timedelta(days=1))]
         if len(hit):

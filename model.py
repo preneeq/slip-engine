@@ -11,14 +11,38 @@ def _tau(x, y, lh, la, rho):
     t = np.where((x == 1) & (y == 1), 1 - rho, t)
     return t
 
+HLINES = [x / 2 for x in range(-7, 8) if x != 0]      # -3.5, -3, ... -0.5, +0.5 ... +3.5
+
+def _hand(grid):
+    """Handicap markets for Home and Away. win = chance the bet wins; push = chance of an exact tie on a whole line (stake refunded)."""
+    i, j = np.indices(grid.shape); mg = i - j; win, push = {}, {}
+    for side, sg in (("Home", 1), ("Away", -1)):
+        for h in HLINES:
+            adj = sg * mg + h; k = f"{side} {h:+g}"
+            win[k] = grid[adj > 0].sum()
+            if h == int(h): push[k] = grid[adj == 0].sum()
+    return win, push
+
+def pushes(grid): return _hand(grid)[1]
+
 def markets(grid):
-    N = grid.shape[0]; i, j = np.indices(grid.shape); t = i + j
+    out = _markets(grid); out.update(_hand(grid)[0]); return out
+
+def _markets(grid):
+    i, j = np.indices(grid.shape); t, mg = i + j, i - j          # total goals, home margin
     h, d, a = grid[i > j].sum(), grid[i == j].sum(), grid[i < j].sum()
     o = lambda k: grid[t > k].sum()
     by = grid[1:, 1:].sum()
     return {"Home win": h, "Draw": d, "Away win": a, "Home or Draw": h + d, "Draw or Away": d + a, "Home or Away": h + a,
+            "Over 0.5": o(0), "Under 0.5": 1 - o(0),
             "Over 1.5": o(1), "Under 1.5": 1 - o(1), "Over 2.5": o(2), "Under 2.5": 1 - o(2),
-            "Over 3.5": o(3), "Under 3.5": 1 - o(3), "BTTS Yes": by, "BTTS No": 1 - by}
+            "Over 3.5": o(3), "Under 3.5": 1 - o(3), "Over 4.5": o(4), "Under 4.5": 1 - o(4),
+            "BTTS Yes": by, "BTTS No": 1 - by,
+            # team totals
+            "Home Over 0.5": grid[i >= 1].sum(), "Home Under 0.5": grid[i < 1].sum(),
+            "Home Over 1.5": grid[i >= 2].sum(), "Home Under 1.5": grid[i < 2].sum(),
+            "Away Over 0.5": grid[j >= 1].sum(), "Away Under 0.5": grid[j < 1].sum(),
+            "Away Over 1.5": grid[j >= 2].sum(), "Away Under 1.5": grid[j < 2].sum()}
 
 def devig(odds):
     """Proportional de-vig for the 1X2, O/U 2.5 and BTTS pairs when both sides are priced."""
@@ -84,7 +108,8 @@ class DixonColes:
             mh, ma = implied_lambdas(market, self.rho)
             lh, la = float(np.exp((1 - w) * np.log(lh) + w * np.log(mh))), float(np.exp((1 - w) * np.log(la) + w * np.log(ma)))
             anchored = True
-        return dict(xg=(lh, la), p=markets(self.grid(lh, la)), anchored=anchored,
+        g = self.grid(lh, la)
+        return dict(xg=(lh, la), p=markets(g), push=pushes(g), anchored=anchored,
                     known=(home in self.ix) and (away in self.ix))
 
 def blend(model_p, market_p, w):

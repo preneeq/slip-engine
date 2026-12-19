@@ -28,22 +28,31 @@ input{background:var(--card);color:var(--tx);border:1px solid var(--bd);border-r
 .bar{height:5px;background:var(--bd);border-radius:3px;margin-top:4px;width:90px}.bar i{display:block;height:100%;background:var(--ac);border-radius:3px}
 .warn{border-left:4px solid var(--wa)}
 .empty{padding:24px;text-align:center;color:var(--mut)}
+#dates{flex-wrap:nowrap;overflow-x:auto;padding-bottom:4px}#dates button{white-space:nowrap;flex:0 0 auto}
 </style></head><body>
 <div class="top"><div><h1>Slip Engine</h1><div class="mut" id="sub">Loading…</div></div>
 <label class="mut">Bankroll <input id="bank" type="number" min="0" value="1000"></label></div>
+<div class="tabs" id="dates"></div>
+<div class="ctl mut" id="dpick"></div>
 <div class="stats" id="stats"></div>
 <div class="tabs" id="tabs"></div>
 <div class="card" id="finder" style="display:none">
 <div class="ctl"><label>Market <select id="fm"></select></label><label>League <select id="fl"></select></label></div>
 <div class="ctl"><label>Min chance % <input id="fp" type="number" min="0" max="100" value="70"></label><label>Slip size <input id="fn" type="number" min="1" max="10" value="3"></label><label>List order <select id="fs"><option value="p">Most likely first</option><option value="t">Kickoff time</option></select></label></div>
-<div class="mut">Pick a market and the page lists today’s matches where the model thinks it is most likely, strongest first, with a ready slip from the top few.</div></div>
+<div class="mut">Pick a market and the page lists today’s matches where the model thinks it is most likely, strongest first, with a ready slip from the top few. On whole-number handicaps (-1, +2 and so on) your stake is refunded if the margin matches exactly.</div></div>
 <div class="ctl mut"><label>Min win chance % <input id="minp" type="number" min="0" max="100" value="0"></label>
 <label><input type="checkbox" id="pricedOnly" style="width:auto"> Bookmaker-priced only</label></div>
 <div id="list"></div>
 <div class="card warn mut">Probabilities from a statistical model, not guarantees. Bookmakers keep a margin and multi-leg slips lose more often than single bets. Check the live price on your betting site before staking, and only stake what you can afford to lose.</div>
 
 <script>
-const MARKETS=["Home win","Draw","Away win","Home or Draw","Draw or Away","Home or Away","Over 1.5","Under 1.5","Over 2.5","Under 2.5","Over 3.5","Under 3.5","BTTS Yes","BTTS No"];
+const HL=[-3.5,-3,-2.5,-2,-1.5,-1,-.5,.5,1,1.5,2,2.5,3,3.5],hs=h=>(h>0?"+":"")+h;
+const GROUPS=[["Result",["Home win","Draw","Away win","Home or Draw","Draw or Away","Home or Away"]],
+["Handicap: Home",HL.map(h=>"Home "+hs(h))],["Handicap: Away",HL.map(h=>"Away "+hs(h))],
+["Total goals",["Over 0.5","Under 0.5","Over 1.5","Under 1.5","Over 2.5","Under 2.5","Over 3.5","Under 3.5","Over 4.5","Under 4.5"]],
+["Both teams to score",["BTTS Yes","BTTS No"]],
+["Team goals",["Home Over 0.5","Home Under 0.5","Home Over 1.5","Home Under 1.5","Away Over 0.5","Away Under 0.5","Away Over 1.5","Away Under 1.5"]]];
+const MARKETS=GROUPS.flatMap(g=>g[1]);
 const SAMPLE={date:"sample",generated:new Date().toISOString(),bank:1000,matches:3,
 banker:[{kind:"Banker",win_prob:.55,odds:1.9,priced:false,stake:0,legs:[
 {match:"Bayern v Mainz",market:"Over 1.5",p:.9,odds:null,fair:1.11,edge:null},
@@ -55,23 +64,32 @@ value:[{kind:"Value",win_prob:.2,odds:7.1,priced:true,stake:12.4,legs:[
 {match:"Sevilla v Osasuna",market:"Under 2.5",p:.62,odds:1.7,fair:1.61,edge:.05}]}],
 singles:[],coverage:[{match:"Bayern v Mainz",market:"Over 1.5",p:.9,odds:null,fair:1.11,edge:null},{match:"Inter v Torino",market:"Home or Draw",p:.89,odds:null,fair:1.12,edge:null}],
 notes:["Sample data shown: run main.py to generate docs/slips.json"],skipped:[]};
-SAMPLE.legs=[["Bayern v Mainz","Bundesliga"],["Inter v Torino","Serie A"],["Chelsea v Liverpool","Premier League"],["Leeds v Ipswich","Premier League"]].flatMap(([m,l],i)=>MARKETS.map((k,j)=>({match:m,league:l,market:k,p:[.5,.25,.25,.75,.5,.75,.9,.1,.6,.4,.35,.65,.55,.45][j]-i*.04,odds:null,edge:null})));
+SAMPLE.legs=[["Bayern v Mainz","Bundesliga"],["Inter v Torino","Serie A"],["Chelsea v Liverpool","Premier League"],["Leeds v Ipswich","Premier League"]].flatMap(([m,l],i)=>MARKETS.map((k,j)=>({match:m,league:l,market:k,p:.15+((j*23+i*11)%70)/100,odds:null,edge:null})));
 SAMPLE.legs.forEach((x,i)=>{x.fair=1/x.p;x.kickoff=["2026-12-05T12:30:00Z","2026-12-05T15:00:00Z","2026-12-05T17:30:00Z","2026-12-05T20:00:00Z"][Math.floor(i/MARKETS.length)]});
 SAMPLE.banker[0].legs.forEach((l,i)=>l.kickoff=["2026-12-05T15:00:00Z","2026-12-05T12:30:00Z","2026-12-05T17:30:00Z"][i]);
-let D=SAMPLE,tab="banker";
+let D=SAMPLE,tab="banker",CUR="",DAYS=[];
 const $=i=>document.getElementById(i),esc=s=>String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const pc=x=>Math.round(x*100)+"%",f2=x=>(+x).toFixed(2);
 const TABS=[["banker","Banker slips"],["value","Value slips"],["singles","Singles"],["coverage","All matches"],["finder","Market finder"]];
 function ko(s){if(!s||String(s).length<11)return"";const t=new Date(s);if(isNaN(t))return"";return t.toLocaleString([],{weekday:"short",hour:"2-digit",minute:"2-digit",hour12:false})}
 function leg(l){const e=l.edge==null?"":` <span class="${l.edge>=0?"ok":"bad"}">edge ${(l.edge*100).toFixed(1)}%</span>`;
  return `<div class="leg"><div><b>${esc(l.market)}</b> <span class="mut">${esc(l.match)}${l.league?" · "+esc(l.league):""}</span>${ko(l.kickoff)?`<span class="pill">KO ${ko(l.kickoff)}</span>`:""}
- <div class="mut">${l.odds?"Odds "+f2(l.odds):"Fair odds "+f2(l.fair)+" (no price)"}${e}</div></div>
+ <div class="mut">${l.odds?"Odds "+f2(l.odds):"Fair odds "+f2(l.fair)+" (no price)"}${e}${l.push>.005?` · <span class="wa">refund if exact margin ${pc(l.push)}</span>`:""}</div></div>
  <div style="text-align:right"><b>${pc(l.p)}</b><div class="bar"><i style="width:${l.p*100}%"></i></div></div></div>`}
 function slip(s,bank){const first=s.legs.map(l=>l.kickoff).filter(k=>k&&String(k).length>10).sort()[0];const stake=s.stake?(s.stake*bank/(D.bank||1000)).toFixed(2):0;
  return `<div class="card"><div class="hd"><span>${esc(s.kind)}<span class="pill">${s.legs.length} leg${s.legs.length>1?"s":""}</span>${first&&ko(first)?`<span class="pill">first KO ${ko(first)}</span>`:""}${s.priced?"":'<span class="pill">fair odds</span>'}</span>
  <span>${pc(s.win_prob)} win · ${f2(s.odds)}x</span></div>${s.legs.map(leg).join("")}
  <div class="mut" style="margin-top:6px">${stake>0?`<span class="ok">Suggested stake ${stake}</span> (quarter-Kelly, capped)`:s.priced?'<span class="wa">No positive edge, skip</span>':"Add live odds to check value"}</div></div>`}
-function render(){
+function dlabel(d){const t=new Date(),loc=new Date(t.getTime()-t.getTimezoneOffset()*6e4),iso=x=>x.toISOString().slice(0,10);
+ if(d==iso(loc))return"Today";if(d==iso(new Date(loc.getTime()+864e5)))return"Tomorrow";
+ return new Date(d+"T12:00:00").toLocaleDateString([],{weekday:"short",day:"numeric",month:"short"})}
+function renderDates(){const on=DAYS.length>1;
+ $("dates").innerHTML=on?DAYS.map(x=>`<button class="${x.date==CUR?"on":""}" onclick="pick('${x.date}')">${dlabel(x.date)} · ${x.matches}</button>`).join(""):"";
+ $("dpick").innerHTML=on?`<label>Pick a date <select onchange="pick(this.value)">${DAYS.map(x=>`<option value="${x.date}"${x.date==CUR?" selected":""}>${dlabel(x.date)} (${x.matches} matches)</option>`).join("")}</select></label>`:""}
+function pick(d){CUR=d;loadDay(d)}
+async function loadDay(d){try{const r=await fetch((d?"slips-"+d:"slips")+".json?"+Date.now());if(r.ok){D=await r.json();$("bank").value=D.bank||1000}}catch(e){}setup();render()}
+async function load(){try{const r=await fetch("days.json?"+Date.now());if(r.ok){DAYS=(await r.json()).days||[];if(DAYS.length)CUR=DAYS[0].date}}catch(e){}await loadDay(CUR)}
+function render(){renderDates();
  const bank=+$("bank").value||0,minp=(+$("minp").value||0)/100,po=$("pricedOnly").checked;
  $("sub").textContent=`${D.date} · ${D.matches} matches analysed · updated ${new Date(D.generated).toLocaleString()}`;
  const n=k=>(D[k]||[]).length;
@@ -87,8 +105,8 @@ function render(){
   const byP=[...L].sort((a,b)=>b.p-a.p),top0=byP.slice(0,N);
   if($("fs").value=="t")L.sort((a,b)=>String(a.kickoff).localeCompare(String(b.kickoff))||b.p-a.p);else L=byP;
   const rest=L.filter(l=>!top0.includes(l));
-  if(L.length){const top=top0,P=top.reduce((a,l)=>a*l.p,1),O=top.reduce((a,l)=>a*l.fair,1);
-   h=`<div class="card"><div class="hd"><span>Top ${top.length} · ${mk=="*"?"best market per match":esc(mk)}</span><span>${pc(P)} win · ${f2(O)}x fair</span></div>${top.map(leg).join("")}<div class="mut" style="margin-top:6px">Real bookmaker odds will be lower than fair odds once their margin is added. Only bet if the price you are offered is higher than the fair odds.</div></div>`;
+  if(L.length){const top=top0,P=top.reduce((a,l)=>a*l.p,1),NL=top.reduce((a,l)=>a*(l.p+(l.push||0)),1),O=top.reduce((a,l)=>a*l.fair,1);
+   h=`<div class="card"><div class="hd"><span>Top ${top.length} · ${mk=="*"?"best market per match":esc(mk)}</span><span>${pc(P)} win${NL-P>.005?" · "+pc(NL)+" no loss":""} · ${f2(O)}x fair</span></div>${top.map(leg).join("")}<div class="mut" style="margin-top:6px">Real bookmaker odds will be lower than fair odds once their margin is added. Only bet if the price you are offered is higher than the fair odds.</div></div>`;
    if(rest.length)h+=`<div class="mut" style="margin:8px 0">${rest.length} more match${rest.length>1?"es":""} meeting your filter${$("fs").value=="t"?" (by kickoff time)":""}:</div>`+rest.map(l=>`<div class="card">${leg(l)}</div>`).join("")}
  }
  else if(tab=="coverage"){h=(D.coverage||[]).filter(l=>l.p>=minp&&(!po||l.odds)).map(l=>`<div class="card">${leg(l)}</div>`).join("")}
@@ -99,9 +117,9 @@ function render(){
  $("list").innerHTML=h}
 function setup(){
  const fm=$("fm"),fl=$("fl"),m0=fm.value,l0=fl.value,lgs=[...new Set((D.legs||[]).map(l=>l.league).filter(Boolean))].sort();
- fm.innerHTML=`<option value="*">Any market (best per match)</option>`+MARKETS.map(k=>`<option>${k}</option>`).join("");
+ fm.innerHTML=`<option value="*">Any market (best per match)</option>`+GROUPS.map(([g,ms])=>`<optgroup label="${g}">`+ms.map(k=>`<option>${k}</option>`).join("")+`</optgroup>`).join("");
  fl.innerHTML=`<option value="*">All leagues</option>`+lgs.map(k=>`<option>${esc(k)}</option>`).join("");
  if(m0)fm.value=m0;if(l0)fl.value=l0}
 ["bank","minp","pricedOnly","fm","fl","fp","fn","fs"].forEach(i=>$(i).addEventListener("input",render));
-fetch("slips.json?"+Date.now()).then(r=>r.ok?r.json():Promise.reject()).then(j=>{D=j;$("bank").value=j.bank||1000}).catch(()=>{}).finally(()=>{setup();render()});
+load();
 </script></body></html>

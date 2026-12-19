@@ -1,23 +1,38 @@
-"""Daily run:  python main.py [today|YYYY-MM-DD] ["League name" ...]  -> slips for every covered league."""
-import sys, os, json, datetime as dt, traceback
+"""Daily run:  python main.py [today|YYYY-MM-DD] ["League name" ...] [--days=7]
+Builds slips for several days (default 7) and writes docs/slips-DATE.json plus docs/days.json for the dashboard."""
+import sys, os, json, glob, datetime as dt, traceback
 from config import LEAGUES, SETTINGS as S
 import data as data_api, data_free, data_csv, llm, slips, notify, tracker
-from model import DixonColes, devig, blend
+from model import DixonColes, devig
 
-def write_json(day, res, all_legs, notes, skipped, bank):
-    os.makedirs("docs", exist_ok=True)
-    payload = dict(date=str(day), generated=dt.datetime.utcnow().isoformat() + "Z", bank=bank,
-                   matches=len({l["match"] for l in all_legs}), legs=all_legs, banker=res.get("banker", []), value=res.get("value", []),
-                   singles=res.get("singles", []), coverage=res.get("coverage", []), notes=notes, skipped=skipped)
-    json.dump(payload, open("docs/slips.json", "w"), default=float, indent=1)
+_FITS = {}      # one model per league per run, reused for every day
 
 def providers():
     if os.environ.get("PROVIDER") == "apifootball": return [(data_api, list(LEAGUES))]
-    ps = [(data_csv, list(data_csv.LEAGUE_MAP))]                      # no key needed: Europe top flights + lower divisions
-    if os.environ.get("FOOTBALL_DATA_KEY"): ps.append((data_free, list(data_free.LEAGUE_MAP)))   # adds Champions League, Brazil
+    ps = [(data_csv, list(data_csv.LEAGUE_MAP))]                      # free: Europe top flights + lower divisions
+    if os.environ.get("FOOTBALL_DATA_KEY"): ps.append((data_free, list(data_free.LEAGUE_MAP)))
     return ps
 
-def run(day, bank=1000, only=None):
+def _fit(prov, league, day):
+    k = (id(prov), league)
+    if k not in _FITS:
+        hist = prov.history(league, day)
+        need = LEAGUES[league]["min_matches"] if prov is data_api else 80
+        _FITS[k] = (None, hist) if len(hist) < need else (DixonColes(S["xi"]).fit(hist, today=hist["date"].max()), hist)
+    return _FITS[k]
+
+def write_json(day, res, all_legs, notes, skipped, bank, latest=False):
+    os.makedirs("docs", exist_ok=True)
+    legs = [dict(l, p=round(l["p"], 4), push=round(l.get("push", 0), 4), fair=round(l["fair"], 3), edge=None if l["edge"] is None else round(l["edge"], 4))
+            for l in all_legs if 0.02 <= l["p"] <= 0.995]     # leave out legs that are near-impossible or near-certain
+    payload = dict(date=str(day), generated=dt.datetime.utcnow().isoformat() + "Z", bank=bank,
+                   matches=len({l["match"] for l in all_legs}), legs=legs, banker=res.get("banker", []), value=res.get("value", []),
+                   singles=res.get("singles", []), coverage=res.get("coverage", []), notes=notes, skipped=skipped)
+    for fp in ([f"docs/slips-{day}.json"] + (["docs/slips.json"] if latest else [])):
+        json.dump(payload, open(fp, "w"), default=float, separators=(",", ":"))
+    return payload["matches"]
+
+def run(day, bank=1000, only=None, latest=False):
     all_legs, notes, ok_value, skipped, seen = [], [], set(), [], set()
     for prov, names in providers():
         for league in names:
@@ -28,10 +43,8 @@ def run(day, bank=1000, only=None):
                 if not fx and prov is data_csv and league in data_free.LEAGUE_MAP and os.environ.get("FOOTBALL_DATA_KEY"):
                     fx, src = data_free.fixtures(league, day), data_free     # free list is out of date: ask football-data.org instead
                 if not fx: continue
-                hist = prov.history(league, day)
-                need = LEAGUES[league]["min_matches"] if prov is data_api else 80
-                if len(hist) < need: skipped.append(f"{league} (only {len(hist)} past matches)"); continue
-                m = DixonColes(S["xi"]).fit(hist, today=hist["date"].max())
+                m, hist = _fit(prov, league, day)
+                if m is None: skipped.append(f"{league} (only {len(hist)} past matches)"); continue
                 if src is not prov:
                     fx, bad = data_free.to_history_names(fx, sorted(set(hist.home) | set(hist.away)))
                     if bad: skipped.append(f"{league}: team names not matched for " + ", ".join(bad))
@@ -40,23 +53,25 @@ def run(day, bank=1000, only=None):
                     f["league"] = league
                     od = src.odds(f["id"])
                     base = m.predict(f["home"], f["away"])
-                    mult, note = llm.adjust(f["home"], f["away"], base["xg"], src.injuries(f["id"]))
+                    mult, note = llm.adjust(f["home"], f["away"], base["xg"], src.injuries(f["id"]) if os.environ.get("ANTHROPIC_API_KEY") else [])
                     pred = m.predict(f["home"], f["away"], mult, market=devig(od) if od else None, w=S["w_market"])
-                    p = pred["p"]
                     name = f'{f["home"]} v {f["away"]}'
                     if od and pred["known"]: ok_value.add(name)       # value slips only where both teams have history AND odds exist
-                    all_legs += slips.legs_for(f, p, od)
+                    all_legs += slips.legs_for(f, pred["p"], od, pred["push"])
                     if note: notes.append(f"{name}: {note}")
             except Exception:
                 traceback.print_exc(); skipped.append(f"{league} (error)")
+    if os.environ.get("PROVIDER") == "apifootball":
+        skipped += [f"{k} (wrong league id? API returned {v})" for k, v in data_api.MISMATCH.items()]
     if not all_legs:
-        write_json(day, {}, [], notes, skipped, bank)
-        return notify.telegram(f"No modelled fixtures for {day}." + (f" Skipped: {', '.join(skipped)}" if skipped else ""))
+        n = write_json(day, {}, [], notes, skipped, bank, latest)
+        notify.telegram(f"No modelled fixtures for {day}." + (f" Skipped: {', '.join(skipped)}" if skipped else ""))
+        return dict(date=str(day), matches=n)
     res = slips.build(all_legs, bank, ok_value)
     try: tracker.log(day, res)
     except Exception as e: print("tracker could not save:", e)
-    write_json(day, res, all_legs, notes, skipped, bank)
-    msg = [f"*Slips for {day}* – {len({l['match'] for l in all_legs})} matches"]
+    n = write_json(day, res, all_legs, notes, skipped, bank, latest)
+    msg = [f"*Slips for {day}* – {n} matches"]
     for k in ("banker", "value", "singles"):
         msg += [slips.fmt(s) for s in res[k]]
     msg.append("*Best pick per match*\n" + "\n".join(
@@ -65,8 +80,21 @@ def run(day, bank=1000, only=None):
     if skipped: msg.append("Skipped: " + ", ".join(skipped))
     msg.append("_Probabilities, not guarantees. Bet responsibly._")
     notify.telegram("\n\n".join(msg))
+    return dict(date=str(day), matches=n)
+
+def write_index(day0, infos):
+    os.makedirs("docs", exist_ok=True)
+    json.dump(dict(generated=dt.datetime.utcnow().isoformat() + "Z", days=infos), open("docs/days.json", "w"))
+    for fp in glob.glob("docs/slips-*.json"):                          # keep the folder small: drop days older than yesterday
+        try:
+            if dt.date.fromisoformat(os.path.basename(fp)[6:16]) < day0 - dt.timedelta(days=1): os.remove(fp)
+        except ValueError: pass
 
 if __name__ == "__main__":
-    a = sys.argv[1:]
-    day = dt.date.today() if not a or a[0] == "today" else dt.date.fromisoformat(a[0])
-    run(day, only=a[1:] or None)   # e.g.  python main.py today "League One" "Ligue 2"
+    a = [x for x in sys.argv[1:] if not x.startswith("--")]
+    opt = dict(x[2:].split("=", 1) for x in sys.argv[1:] if x.startswith("--") and "=" in x)
+    day0 = dt.date.today() if not a or a[0] == "today" else dt.date.fromisoformat(a[0])
+    n = max(1, int(opt.get("days", os.environ.get("DAYS", "7"))))
+    infos = [run(day0 + dt.timedelta(days=k), only=a[1:] or None, latest=(k == 0)) for k in range(n)]
+    write_index(day0, infos)
+    if data_api.REMAINING[0] is not None: print("API-Football requests left today:", data_api.REMAINING[0])

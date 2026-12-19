@@ -31,3 +31,7 @@ Online (free): push to GitHub, Settings > Pages > deploy from branch `main`, fol
 Fill in keys.bat once (Notepad). Then: Start.bat = build today's slips + open the dashboard; Open-Dashboard.bat = just view the latest slips; Check-Results.bat = fill in results and show how slips performed.
 ## Cloud (phone, no laptop needed)
 Push this folder to GitHub, add secrets FOOTBALL_DATA_KEY and ODDS_API_KEY, turn on Pages (branch main, folder /docs). The workflow runs every morning.
+
+## Paid API-Football setup (more leagues, 3-day predictions, handicap markets)
+Secrets/keys needed: APIFOOTBALL_KEY. Set PROVIDER=apifootball (the GitHub workflow already does). Run `python check_leagues.py` once to verify league ids.
+`python main.py today --days=7` builds today + 6 more days (a week). Files: docs/days.json (index) and docs/slips-DATE.json (one per day).

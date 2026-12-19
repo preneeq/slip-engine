@@ -4,7 +4,7 @@ import os, json
 from config import SETTINGS as S
 
 def adjust(home, away, xg, injuries, extra_news=""):
-    if not injuries and not extra_news or "ANTHROPIC_API_KEY" not in os.environ:
+    if not injuries and not extra_news or not os.environ.get("ANTHROPIC_API_KEY"):
         return (1.0, 1.0), ""
     import anthropic
     c = anthropic.Anthropic()

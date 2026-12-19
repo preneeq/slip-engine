@@ -2,7 +2,7 @@
 Usage:   python backtest_odds.py "Premier League"          (default: 3 past seasons + current)
          python backtest_odds.py "Premier League" 2         (2 past seasons)
 For every 2-week block it trains only on earlier matches, predicts the block, and checks the picks against what really happened."""
-import sys, datetime as dt, numpy as np, pandas as pd
+import sys, re, datetime as dt, numpy as np, pandas as pd
 import data_csv
 from model import DixonColes, markets, dc_grid, implied_lambdas, devig
 from config import SETTINGS as S
@@ -28,10 +28,16 @@ def load(league, today, back):
     return pd.concat(parts).dropna(subset=["date"]).sort_values("date").reset_index(drop=True)
 
 def won(mk, hg, ag):
-    t = hg + ag
+    """True if the bet wins. Handicap ties on whole lines count as not won (refund)."""
+    t, mg = hg + ag, hg - ag
+    h = re.match(r"^(Home|Away) ([+-]\d+(?:\.\d+)?)$", mk)
+    if h: return (mg if h.group(1) == "Home" else -mg) + float(h.group(2)) > 0
     return {"Home win": hg > ag, "Draw": hg == ag, "Away win": hg < ag, "Home or Draw": hg >= ag, "Draw or Away": hg <= ag,
-            "Home or Away": hg != ag, "Over 1.5": t > 1, "Under 1.5": t < 2, "Over 2.5": t > 2, "Under 2.5": t < 3,
-            "Over 3.5": t > 3, "Under 3.5": t < 4, "BTTS Yes": hg > 0 and ag > 0, "BTTS No": not (hg > 0 and ag > 0)}[mk]
+            "Home or Away": hg != ag, "Over 0.5": t > 0, "Under 0.5": t < 1, "Over 1.5": t > 1, "Under 1.5": t < 2,
+            "Over 2.5": t > 2, "Under 2.5": t < 3, "Over 3.5": t > 3, "Under 3.5": t < 4, "Over 4.5": t > 4, "Under 4.5": t < 5,
+            "BTTS Yes": hg > 0 and ag > 0, "BTTS No": not (hg > 0 and ag > 0),
+            "Home Over 0.5": hg > 0, "Home Under 0.5": hg < 1, "Home Over 1.5": hg > 1, "Home Under 1.5": hg < 2,
+            "Away Over 0.5": ag > 0, "Away Under 0.5": ag < 1, "Away Over 1.5": ag > 1, "Away Under 1.5": ag < 2}[mk]
 
 PRICED = (("Home win", "oh"), ("Draw", "od"), ("Away win", "oa"), ("Over 2.5", "oo"), ("Under 2.5", "ou"))
 
@@ -99,7 +105,7 @@ if __name__ == "__main__":
     print("\nD) Banker picks: when the model says 70%+, how often did it happen?")
     R = [r for r in recs if r["w"] == w0]; pr, hit = [], []
     for r in R:
-        c = [(r["p"][k], k) for k in r["p"] if r["p"][k] >= S["banker_p"] and k != "Home or Away"]
+        c = [(r["p"][k], k) for k in r["p"] if r["p"][k] >= S["banker_p"] and k != "Home or Away" and not re.match(r"^(Home|Away) [+-]\d+$", k)]
         if c: p, k = max(c); pr.append(p); hit.append(won(k, r["hg"], r["ag"]))
     if pr: print(f"   {len(pr)} banker legs | model said {np.mean(pr)*100:.1f}% | actually won {np.mean(hit)*100:.1f}%")
     best = min(WS, key=lambda w: res[w]["ll"])
