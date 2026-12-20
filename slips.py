@@ -5,7 +5,7 @@ def legs_for(match, p, odds, push=None):
     out = []
     for mk, pr in p.items():
         o, ps = odds.get(mk), float((push or {}).get(mk, 0.0))
-        out.append(dict(league=match.get("league"), match=f'{match["home"]} v {match["away"]}', kickoff=match.get("kickoff"), market=mk,
+        out.append(dict(fid=match.get("id"), league=match.get("league"), match=f'{match["home"]} v {match["away"]}', kickoff=match.get("kickoff"), market=mk,
                         p=float(pr), push=ps, odds=o, fair=(1 - ps) / max(pr, 1e-9), edge=(pr * o + ps - 1) if o else None))
     return out
 

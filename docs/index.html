@@ -29,6 +29,7 @@ input{background:var(--card);color:var(--tx);border:1px solid var(--bd);border-r
 .warn{border-left:4px solid var(--wa)}
 .empty{padding:24px;text-align:center;color:var(--mut)}
 #dates{flex-wrap:nowrap;overflow-x:auto;padding-bottom:4px}#dates button{white-space:nowrap;flex:0 0 auto}
+.pill.won{border-color:var(--ac);color:var(--ac);font-weight:600}.pill.lost{border-color:var(--bad);color:var(--bad);font-weight:600}.pill.now{border-color:var(--wa);color:var(--wa)}
 </style></head><body>
 <div class="top"><div><h1>Slip Engine</h1><div class="mut" id="sub">Loading…</div></div>
 <label class="mut">Bankroll <input id="bank" type="number" min="0" value="1000"></label></div>
@@ -71,9 +72,32 @@ let D=SAMPLE,tab="banker",CUR="",DAYS=[];
 const $=i=>document.getElementById(i),esc=s=>String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const pc=x=>Math.round(x*100)+"%",f2=x=>(+x).toFixed(2);
 const TABS=[["banker","Banker slips"],["value","Value slips"],["singles","Singles"],["coverage","All matches"],["finder","Market finder"]];
+TABS.splice(1,0,["live","Live"]);
+
+let LV={},LIVEURL="",lastSig="";const LIVE_MS=window.LIVE_MS||30000,LIVEST=["1H","2H","ET","P","BT","LIVE","INT"],FINST=["FT","AET","PEN"];
+function holds(mk,h,a){const m=mk.match(/^(Home|Away) ([+-]\d+(?:\.\d+)?)$/);if(m){const x=(m[1]=="Home"?h-a:a-h)+parseFloat(m[2]);return x>0?1:x==0?0:-1}
+ const M={"Home win":h>a,"Draw":h==a,"Away win":h<a,"Home or Draw":h>=a,"Draw or Away":h<=a,"Home or Away":h!=a};return mk in M?(M[mk]?1:-1):null}
+function legState(mk,h,a,fin){const m=mk.match(/^(Home |Away )?(Over|Under) (\d\.5)$/),t=h+a;
+ if(m){const g=m[1]=="Home "?h:m[1]=="Away "?a:t,x=parseFloat(m[3]);
+  if(m[2]=="Over")return g>x?["✓ WON","won"]:fin?["✗ LOST","lost"]:["needs goals","now"];
+  return g>x?["✗ LOST","lost"]:fin?["✓ WON","won"]:["on track","now"]}
+ if(mk=="BTTS Yes")return h>0&&a>0?["✓ WON","won"]:fin?["✗ LOST","lost"]:["needs both","now"];
+ if(mk=="BTTS No")return h>0&&a>0?["✗ LOST","lost"]:fin?["✓ WON","won"]:["on track","now"];
+ const r=holds(mk,h,a);if(r==null)return null;
+ if(fin)return r>0?["✓ WON","won"]:r<0?["✗ LOST","lost"]:["REFUND","now"];
+ return r>0?["winning now","now"]:r<0?["behind","now"]:["level (refund)","now"]}
+function livePills(l){const v=l.fid&&LV[l.fid];if(!v)return l.live?`<span class="pill live">${esc(l.live)}</span>`:"";
+ const st=v.s,sc=v.h==null?"":` ${v.h}-${v.a}`,fin=FINST.includes(st);let b="";
+ if(LIVEST.includes(st))b=`<span class="pill live">LIVE ${v.m||""}'${sc}</span>`;else if(st=="HT")b=`<span class="pill live">HT${sc}</span>`;
+ else if(fin)b=`<span class="pill">FT${sc}</span>`;else if(["PST","CANC","SUSP","ABD","AWD","WO"].includes(st))return `<span class="pill">${st}</span>`;else return "";
+ const s=legState(l.market,v.h||0,v.a||0,fin);return b+(s?`<span class="pill ${s[1]}">${s[0]}</span>`:"")}
+function liveMatches(){const seen={},out=[];(D.legs||[]).forEach(l=>{const v=l.fid&&LV[l.fid];if(v&&!seen[l.fid]&&(LIVEST.includes(v.s)||v.s=="HT")){seen[l.fid]=1;out.push({fid:l.fid,match:l.match,league:l.league,v})}});return out.sort((a,b)=>(b.v.m||0)-(a.v.m||0))}
+async function refreshLive(){if(!LIVEURL||document.visibilityState=="hidden")return;const d=CUR||new Date().toISOString().slice(0,10);
+ try{const r=await fetch(LIVEURL+(LIVEURL.includes("?")?"&":"?")+"date="+d);if(!r.ok)return;const j=await r.json(),nv={};(j.fixtures||[]).forEach(x=>nv[x.id]={s:x.s,m:x.m,h:x.h,a:x.a});
+  const ids=[...new Set((D.legs||[]).map(l=>l.fid).filter(Boolean))],sig=JSON.stringify(ids.map(i=>nv[i]||0));LV=nv;if(sig!==lastSig){lastSig=sig;render()}}catch(e){}}
 function ko(s){if(!s||String(s).length<11)return"";const t=new Date(s);if(isNaN(t))return"";return t.toLocaleString([],{weekday:"short",hour:"2-digit",minute:"2-digit",hour12:false})}
 function leg(l){const e=l.edge==null?"":` <span class="${l.edge>=0?"ok":"bad"}">edge ${(l.edge*100).toFixed(1)}%</span>`;
- return `<div class="leg"><div><b>${esc(l.market)}</b> <span class="mut">${esc(l.match)}${l.league?" · "+esc(l.league):""}</span>${ko(l.kickoff)?`<span class="pill">KO ${ko(l.kickoff)}</span>`:""}
+ return `<div class="leg"><div><b>${esc(l.market)}</b> <span class="mut">${esc(l.match)}${l.league?" · "+esc(l.league):""}</span>${ko(l.kickoff)?`<span class="pill">KO ${ko(l.kickoff)}</span>`:""}${livePills(l)}
  <div class="mut">${l.odds?"Odds "+f2(l.odds):"Fair odds "+f2(l.fair)+" (no price)"}${e}${l.push>.005?` · <span class="wa">refund if exact margin ${pc(l.push)}</span>`:""}</div></div>
  <div style="text-align:right"><b>${pc(l.p)}</b><div class="bar"><i style="width:${l.p*100}%"></i></div></div></div>`}
 function slip(s,bank){const first=s.legs.map(l=>l.kickoff).filter(k=>k&&String(k).length>10).sort()[0];const stake=s.stake?(s.stake*bank/(D.bank||1000)).toFixed(2):0;
@@ -87,18 +111,25 @@ function renderDates(){const on=DAYS.length>1;
  $("dates").innerHTML=on?DAYS.map(x=>`<button class="${x.date==CUR?"on":""}" onclick="pick('${x.date}')">${dlabel(x.date)} · ${x.matches}</button>`).join(""):"";
  $("dpick").innerHTML=on?`<label>Pick a date <select onchange="pick(this.value)">${DAYS.map(x=>`<option value="${x.date}"${x.date==CUR?" selected":""}>${dlabel(x.date)} (${x.matches} matches)</option>`).join("")}</select></label>`:""}
 function pick(d){CUR=d;loadDay(d)}
-async function loadDay(d){try{const r=await fetch((d?"slips-"+d:"slips")+".json?"+Date.now());if(r.ok){D=await r.json();$("bank").value=D.bank||1000}}catch(e){}setup();render()}
-async function load(){try{const r=await fetch("days.json?"+Date.now());if(r.ok){DAYS=(await r.json()).days||[];if(DAYS.length)CUR=DAYS[0].date}}catch(e){}await loadDay(CUR)}
+async function loadDay(d){try{const r=await fetch((d?"slips-"+d:"slips")+".json?"+Date.now());if(r.ok){D=await r.json();$("bank").value=D.bank||1000}}catch(e){}setup();render();refreshLive()}
+async function load(){try{const r=await fetch("days.json?"+Date.now());if(r.ok){DAYS=(await r.json()).days||[];if(DAYS.length)CUR=DAYS[0].date}}catch(e){}try{const r=await fetch("live.json?"+Date.now());if(r.ok)LIVEURL=(await r.json()).url||""}catch(e){}await loadDay(CUR);if(LIVEURL)setInterval(refreshLive,LIVE_MS)}
 function render(){renderDates();
  const bank=+$("bank").value||0,minp=(+$("minp").value||0)/100,po=$("pricedOnly").checked;
  $("sub").textContent=`${D.date} · ${D.matches} matches analysed · updated ${new Date(D.generated).toLocaleString()}`;
  const n=k=>(D[k]||[]).length;
  const best=(D.value||[]).concat(D.singles||[]).reduce((m,s)=>Math.max(m,...s.legs.map(l=>l.edge||0)),0);
  $("stats").innerHTML=[["Matches",D.matches],["Banker slips",n("banker")],["Leagues",new Set((D.legs||[]).map(l=>l.league)).size],["Markets checked",(D.legs||[]).length]].map(([a,b])=>`<div class="stat"><span class="mut">${a}</span><b>${b}</b></div>`).join("");
- $("tabs").innerHTML=TABS.map(([k,t])=>`<button class="${k==tab?"on":""}" onclick="tab='${k}';render()">${t}${k=="finder"?"":" ("+n(k)+")"}</button>`).join("");
+ $("tabs").innerHTML=TABS.map(([k,t])=>`<button class="${k==tab?"on":""}" onclick="tab='${k}';render()">${t}${k=="finder"?"":k=="live"?" ("+liveMatches().length+")":" ("+n(k)+")"}</button>`).join("");
  $("finder").style.display=tab=="finder"?"block":"none";
  let h="";
- if(tab=="finder"){
+ if(tab=="live"){
+  const ms=liveMatches();
+  if(!LIVEURL)h=`<div class="empty">Live scores are not switched on yet.</div>`;
+  else if(!ms.length)h=`<div class="empty">No live matches right now. This page checks again every ${Math.round(LIVE_MS/1000)} seconds while it is open.</div>`;
+  else h=ms.map(x=>{const picks=[];[...(D.banker||[]).flatMap(s=>s.legs),...(D.coverage||[])].filter(l=>l.fid==x.fid).forEach(l=>{if(!picks.some(p=>p.market==l.market))picks.push(l)});
+   const sc=x.v.h==null?"":`${x.v.h}-${x.v.a}`;
+   return `<div class="card"><div class="hd"><span>${esc(x.match)}<span class="pill">${esc(x.league||"")}</span></span><span class="bad">${x.v.s=="HT"?"HT":(x.v.m||"")+"'"} · ${sc}</span></div>${picks.length?picks.map(leg).join(""):'<div class="mut" style="margin-top:6px">None of your slips use this match.</div>'}</div>`}).join("")}
+ else if(tab=="finder"){
   const mk=$("fm").value,lg=$("fl").value,fp=(+$("fp").value||0)/100,N=Math.max(1,+$("fn").value||3);
   let L=(D.legs||[]).filter(l=>(mk=="*"||l.market==mk)&&(lg=="*"||l.league==lg)&&l.p>=fp&&(!po||l.odds));
   if(mk=="*"){const b={};L.forEach(l=>{if(!b[l.match]||l.p>b[l.match].p)b[l.match]=l});L=Object.values(b)}
