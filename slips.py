@@ -5,7 +5,7 @@ def legs_for(match, p, odds, push=None):
     out = []
     for mk, pr in p.items():
         o, ps = odds.get(mk), float((push or {}).get(mk, 0.0))
-        out.append(dict(fid=match.get("id"), league=match.get("league"), match=f'{match["home"]} v {match["away"]}', kickoff=match.get("kickoff"), market=mk,
+        out.append(dict(fid=match.get("id"), q=match.get("q"), league=match.get("league"), match=f'{match["home"]} v {match["away"]}', kickoff=match.get("kickoff"), market=mk,
                         p=float(pr), push=ps, odds=o, fair=(1 - ps) / max(pr, 1e-9), edge=(pr * o + ps - 1) if o else None))
     return out
 
@@ -29,7 +29,7 @@ def build(all_legs, bank=1000, valueable=None):
     all_legs = [l for l in all_legs if not l.get("push")]     # whole-number handicaps can be refunded: finder only, not automatic slips
     for l in all_legs: by_match.setdefault(l["match"], []).append(l)
     n = S["legs_per_slip"]
-    bankers = [max((l for l in ls if S["banker_p"] <= l["p"] <= S.get("banker_max_p", 1.0) and l["market"] not in ("Home or Away",)),
+    bankers = [max((l for l in ls if ls[0].get("q") != "model" and S["banker_p"] <= l["p"] <= S.get("banker_max_p", 1.0) and l["market"] not in ("Home or Away",)),
                    key=lambda l: l["p"], default=None) for ls in by_match.values()]
     bankers = sorted([b for b in bankers if b], key=lambda l: -l["p"])
     vals = [max((l for l in ls if l["edge"] is not None and S["min_edge"] <= l["edge"] <= S.get("max_edge", 0.15) and l["p"] >= 0.30),

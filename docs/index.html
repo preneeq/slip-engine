@@ -42,7 +42,8 @@ input{background:var(--card);color:var(--tx);border:1px solid var(--bd);border-r
 <div class="ctl"><label>Min chance % <input id="fp" type="number" min="0" max="100" value="70"></label><label>Slip size <input id="fn" type="number" min="1" max="10" value="3"></label><label>List order <select id="fs"><option value="p">Most likely first</option><option value="t">Kickoff time</option></select></label></div>
 <div class="mut">Pick a market and the page lists today’s matches where the model thinks it is most likely, strongest first, with a ready slip from the top few. On whole-number handicaps (-1, +2 and so on) your stake is refunded if the margin matches exactly.</div></div>
 <div class="ctl mut"><label>Min win chance % <input id="minp" type="number" min="0" max="100" value="0"></label>
-<label><input type="checkbox" id="pricedOnly" style="width:auto"> Bookmaker-priced only</label></div>
+<label><input type="checkbox" id="pricedOnly" style="width:auto"> Bookmaker-priced only</label>
+<label>Search <input id="qs" type="search" placeholder="team or league" style="width:150px"></label></div>
 <div id="list"></div>
 <div class="card warn mut">Probabilities from a statistical model, not guarantees. Bookmakers keep a margin and multi-leg slips lose more often than single bets. Check the live price on your betting site before staking, and only stake what you can afford to lose.</div>
 
@@ -97,7 +98,7 @@ async function refreshLive(){if(!LIVEURL||document.visibilityState=="hidden")ret
   const ids=[...new Set((D.legs||[]).map(l=>l.fid).filter(Boolean))],sig=JSON.stringify(ids.map(i=>nv[i]||0));LV=nv;if(sig!==lastSig){lastSig=sig;render()}}catch(e){}}
 function ko(s){if(!s||String(s).length<11)return"";const t=new Date(s);if(isNaN(t))return"";return t.toLocaleString([],{weekday:"short",hour:"2-digit",minute:"2-digit",hour12:false})}
 function leg(l){const e=l.edge==null?"":` <span class="${l.edge>=0?"ok":"bad"}">edge ${(l.edge*100).toFixed(1)}%</span>`;
- return `<div class="leg"><div><b>${esc(l.market)}</b> <span class="mut">${esc(l.match)}${l.league?" · "+esc(l.league):""}</span>${ko(l.kickoff)?`<span class="pill">KO ${ko(l.kickoff)}</span>`:""}${livePills(l)}
+ return `<div class="leg"><div><b>${esc(l.market)}</b> <span class="mut">${esc(l.match)}${l.league?" · "+esc(l.league):""}</span>${ko(l.kickoff)?`<span class="pill">KO ${ko(l.kickoff)}</span>`:""}${l.q=="model"?`<span class="pill">model only</span>`:""}${livePills(l)}
  <div class="mut">${l.odds?"Odds "+f2(l.odds):"Fair odds "+f2(l.fair)+" (no price)"}${e}${l.push>.005?` · <span class="wa">refund if exact margin ${pc(l.push)}</span>`:""}</div></div>
  <div style="text-align:right"><b>${pc(l.p)}</b><div class="bar"><i style="width:${l.p*100}%"></i></div></div></div>`}
 function slip(s,bank){const first=s.legs.map(l=>l.kickoff).filter(k=>k&&String(k).length>10).sort()[0];const stake=s.stake?(s.stake*bank/(D.bank||1000)).toFixed(2):0;
@@ -111,10 +112,11 @@ function renderDates(){const on=DAYS.length>1;
  $("dates").innerHTML=on?DAYS.map(x=>`<button class="${x.date==CUR?"on":""}" onclick="pick('${x.date}')">${dlabel(x.date)} · ${x.matches}</button>`).join(""):"";
  $("dpick").innerHTML=on?`<label>Pick a date <select onchange="pick(this.value)">${DAYS.map(x=>`<option value="${x.date}"${x.date==CUR?" selected":""}>${dlabel(x.date)} (${x.matches} matches)</option>`).join("")}</select></label>`:""}
 function pick(d){CUR=d;loadDay(d)}
-async function loadDay(d){try{const r=await fetch((d?"slips-"+d:"slips")+".json?"+Date.now());if(r.ok){D=await r.json();$("bank").value=D.bank||1000}}catch(e){}setup();render();refreshLive()}
+function expand(d){if(d.rows){d.legs=d.rows.map(([mi,k,p,pu,o])=>{const m=d.ms[mi],P=p/1000,U=pu/1000;return{fid:m.f,league:m.l,match:m.m,kickoff:m.k,q:m.q,market:d.mk[k],p:P,push:U,odds:o||null,fair:(1-U)/P,edge:o?P*o+U-1:null}})}return d}
+async function loadDay(d){try{const r=await fetch((d?"slips-"+d:"slips")+".json?"+Date.now());if(r.ok){D=expand(await r.json());$("bank").value=D.bank||1000}}catch(e){}setup();render();refreshLive()}
 async function load(){try{const r=await fetch("days.json?"+Date.now());if(r.ok){DAYS=(await r.json()).days||[];if(DAYS.length)CUR=DAYS[0].date}}catch(e){}try{const r=await fetch("live.json?"+Date.now());if(r.ok)LIVEURL=(await r.json()).url||""}catch(e){}await loadDay(CUR);if(LIVEURL)setInterval(refreshLive,LIVE_MS)}
 function render(){renderDates();
- const bank=+$("bank").value||0,minp=(+$("minp").value||0)/100,po=$("pricedOnly").checked;
+ const qs=($("qs").value||"").toLowerCase().trim(),okq=l=>!qs||(l.match+" "+(l.league||"")).toLowerCase().includes(qs),bank=+$("bank").value||0,minp=(+$("minp").value||0)/100,po=$("pricedOnly").checked;
  $("sub").textContent=`${D.date} · ${D.matches} matches analysed · updated ${new Date(D.generated).toLocaleString()}`;
  const n=k=>(D[k]||[]).length;
  const best=(D.value||[]).concat(D.singles||[]).reduce((m,s)=>Math.max(m,...s.legs.map(l=>l.edge||0)),0);
@@ -131,16 +133,16 @@ function render(){renderDates();
    return `<div class="card"><div class="hd"><span>${esc(x.match)}<span class="pill">${esc(x.league||"")}</span></span><span class="bad">${x.v.s=="HT"?"HT":(x.v.m||"")+"'"} · ${sc}</span></div>${picks.length?picks.map(leg).join(""):'<div class="mut" style="margin-top:6px">None of your slips use this match.</div>'}</div>`}).join("")}
  else if(tab=="finder"){
   const mk=$("fm").value,lg=$("fl").value,fp=(+$("fp").value||0)/100,N=Math.max(1,+$("fn").value||3);
-  let L=(D.legs||[]).filter(l=>(mk=="*"||l.market==mk)&&(lg=="*"||l.league==lg)&&l.p>=fp&&(!po||l.odds));
+  let L=(D.legs||[]).filter(l=>(mk=="*"||l.market==mk)&&(lg=="*"||l.league==lg)&&l.p>=fp&&(!po||l.odds)&&okq(l));
   if(mk=="*"){const b={};L.forEach(l=>{if(!b[l.match]||l.p>b[l.match].p)b[l.match]=l});L=Object.values(b)}
   const byP=[...L].sort((a,b)=>b.p-a.p),top0=byP.slice(0,N);
   if($("fs").value=="t")L.sort((a,b)=>String(a.kickoff).localeCompare(String(b.kickoff))||b.p-a.p);else L=byP;
   const rest=L.filter(l=>!top0.includes(l));
   if(L.length){const top=top0,P=top.reduce((a,l)=>a*l.p,1),NL=top.reduce((a,l)=>a*(l.p+(l.push||0)),1),O=top.reduce((a,l)=>a*l.fair,1);
    h=`<div class="card"><div class="hd"><span>Top ${top.length} · ${mk=="*"?"best market per match":esc(mk)}</span><span>${pc(P)} win${NL-P>.005?" · "+pc(NL)+" no loss":""} · ${f2(O)}x fair</span></div>${top.map(leg).join("")}<div class="mut" style="margin-top:6px">Real bookmaker odds will be lower than fair odds once their margin is added. Only bet if the price you are offered is higher than the fair odds.</div></div>`;
-   if(rest.length)h+=`<div class="mut" style="margin:8px 0">${rest.length} more match${rest.length>1?"es":""} meeting your filter${$("fs").value=="t"?" (by kickoff time)":""}:</div>`+rest.map(l=>`<div class="card">${leg(l)}</div>`).join("")}
+   if(rest.length)h+=`<div class="mut" style="margin:8px 0">${rest.length} more match${rest.length>1?"es":""} meeting your filter${$("fs").value=="t"?" (by kickoff time)":""}:</div>`+rest.slice(0,120).map(l=>`<div class="card">${leg(l)}</div>`).join("")+(rest.length>120?`<div class="mut">Showing the first 120. Narrow it with the league list or the search box.</div>`:"")}
  }
- else if(tab=="coverage"){h=(D.coverage||[]).filter(l=>l.p>=minp&&(!po||l.odds)).map(l=>`<div class="card">${leg(l)}</div>`).join("")}
+ else if(tab=="coverage"){const C=(D.coverage||[]).filter(l=>l.p>=minp&&(!po||l.odds)&&okq(l));h=C.slice(0,150).map(l=>`<div class="card">${leg(l)}</div>`).join("")+(C.length>150?`<div class="mut">Showing the first 150 of ${C.length} matches. Use the search box or the Market finder to narrow it.</div>`:"")}
  else{h=(D[tab]||[]).filter(s=>s.win_prob>=minp&&(!po||s.priced)).map(s=>slip(s,bank)).join("")}
  if(!h)h=`<div class="empty">${tab=="value"?"Value picks are switched off: backtests on three leagues found no profitable edge over the bookmakers. Use the Banker slips and compare prices on your betting site.":tab=="finder"?"No match meets this filter today. Lower the minimum chance or try another market.":"Nothing to show with these filters."}</div>`;
  if(D.notes&&D.notes.length)h+=`<div class="card mut"><b>News adjustments</b><br>${D.notes.map(esc).join("<br>")}</div>`;
@@ -151,6 +153,6 @@ function setup(){
  fm.innerHTML=`<option value="*">Any market (best per match)</option>`+GROUPS.map(([g,ms])=>`<optgroup label="${g}">`+ms.map(k=>`<option>${k}</option>`).join("")+`</optgroup>`).join("");
  fl.innerHTML=`<option value="*">All leagues</option>`+lgs.map(k=>`<option>${esc(k)}</option>`).join("");
  if(m0)fm.value=m0;if(l0)fl.value=l0}
-["bank","minp","pricedOnly","fm","fl","fp","fn","fs"].forEach(i=>$(i).addEventListener("input",render));
+["bank","minp","pricedOnly","qs","fm","fl","fp","fn","fs"].forEach(i=>$(i).addEventListener("input",render));
 load();
 </script></body></html>

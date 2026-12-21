@@ -6,10 +6,13 @@ from config import LEAGUES
 from backtest_odds import won
 
 DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "tracker"); FILE = os.path.join(DIR, "picks.csv")
-COLS = ["date", "league", "match", "market", "p", "odds", "fair", "slip_id", "kind", "slip_prob", "slip_odds", "priced", "result"]
+COLS = ["date", "league", "match", "market", "p", "odds", "fair", "slip_id", "kind", "slip_prob", "slip_odds", "priced", "result", "fid"]
 
 def _read():
-    return pd.read_csv(FILE, dtype={"result": str}) if os.path.exists(FILE) else pd.DataFrame(columns=COLS)
+    df = pd.read_csv(FILE, dtype={"result": str}) if os.path.exists(FILE) else pd.DataFrame(columns=COLS)
+    for c in COLS:
+        if c not in df.columns: df[c] = None                     # files saved by older versions lack some columns
+    return df
 
 def log(day, res):
     os.makedirs(DIR, exist_ok=True)
@@ -20,21 +23,28 @@ def log(day, res):
         for i, s in enumerate(res.get(kind, [])):
             for l in s["legs"]:
                 rows.append(dict(date=day, league=l.get("league"), match=l["match"], market=l["market"], p=l["p"], odds=l["odds"], fair=l["fair"],
-                                 slip_id=f"{day}-{kind}-{i+1}", kind=s["kind"], slip_prob=s["win_prob"], slip_odds=s["odds"], priced=bool(s["priced"]), result=None))
+                                 slip_id=f"{day}-{kind}-{i+1}", kind=s["kind"], slip_prob=s["win_prob"], slip_odds=s["odds"], priced=bool(s["priced"]), result=None, fid=l.get("fid")))
     for i, l in enumerate(res.get("coverage", [])):
         rows.append(dict(date=day, league=l.get("league"), match=l["match"], market=l["market"], p=l["p"], odds=l["odds"], fair=l["fair"],
-                         slip_id=f"{day}-pick-{i+1}", kind="Pick", slip_prob=l["p"], slip_odds=l["odds"] or l["fair"], priced=bool(l["odds"]), result=None))
+                         slip_id=f"{day}-pick-{i+1}", kind="Pick", slip_prob=l["p"], slip_odds=l["odds"] or l["fair"], priced=bool(l["odds"]), result=None, fid=l.get("fid")))
     pd.DataFrame(keep + rows, columns=COLS).to_csv(FILE, index=False)
 
 def settle():
     os.makedirs(DIR, exist_ok=True)                      # the folder does not exist yet on a fresh copy (e.g. on GitHub)
     df = _read(); cache, n = {}, 0
     if df.empty: print("No picks saved yet, nothing to settle."); return df
+    api = os.environ.get("PROVIDER") == "apifootball"
     for idx, r in df[df["result"].isna()].iterrows():
         day = pd.to_datetime(r["date"]).date()
-        api = os.environ.get("PROVIDER") == "apifootball"
-        if day >= dt.date.today() or r["league"] not in (LEAGUES if api else data_csv.LEAGUE_MAP): continue
-        if (r["league"], day) not in cache: cache[(r["league"], day)] = (data_api.results if api else data_csv.history)(r["league"], day)
+        if day >= dt.date.today(): continue
+        if api:                                          # match by fixture id: no team-name problems, every league works
+            if pd.isna(r["fid"]): continue
+            if day not in cache: cache[day] = data_api.finished_by_date(day)
+            res = cache[day].get(int(r["fid"]))
+            if res: df.at[idx, "result"] = "W" if won(r["market"], int(res[0]), int(res[1])) else "L"; n += 1
+            continue
+        if r["league"] not in data_csv.LEAGUE_MAP: continue
+        if (r["league"], day) not in cache: cache[(r["league"], day)] = data_csv.history(r["league"], day)
         h = cache[(r["league"], day)]; home, away = str(r["match"]).split(" v ", 1)
         hit = h[(h["home"] == home) & (h["away"] == away) & ((h["date"].dt.normalize() - pd.Timestamp(day)).abs() <= pd.Timedelta(days=1))]
         if len(hit):
