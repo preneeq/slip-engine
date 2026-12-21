@@ -1,9 +1,9 @@
 name: daily-slips
 on:
   schedule:
-    - cron: "0 6 * * *"
-    - cron: "0 12 * * *"
-  workflow_dispatch:
+    - cron: "0 6 * * *"    # 06:00 UTC = 06:00 Ghana time
+    - cron: "0 12 * * *"   # 12:00 refresh (new odds, next days)
+  workflow_dispatch:        # lets you also press "Run workflow" by hand
 permissions:
   contents: write
 env:
@@ -12,13 +12,19 @@ env:
 jobs:
   run:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
       - run: pip install -r requirements.txt
+      - name: Remember downloaded history between runs
+        uses: actions/cache@v4
+        with:
+          path: .cache
+          key: api-history-${{ github.run_id }}
+          restore-keys: api-history-
       - name: Fill in finished results
         run: python tracker.py
         continue-on-error: true
