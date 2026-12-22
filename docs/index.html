@@ -30,11 +30,22 @@ input{background:var(--card);color:var(--tx);border:1px solid var(--bd);border-r
 .empty{padding:24px;text-align:center;color:var(--mut)}
 #dates{flex-wrap:nowrap;overflow-x:auto;padding-bottom:4px}#dates button{white-space:nowrap;flex:0 0 auto}
 .pill.won{border-color:var(--ac);color:var(--ac);font-weight:600}.pill.lost{border-color:var(--bad);color:var(--bad);font-weight:600}.pill.now{border-color:var(--wa);color:var(--wa)}
+.legwrap{border-top:1px solid var(--bd)}.legwrap:first-child{border-top:0}.legwrap .leg{border-top:0}
+.mt{cursor:pointer;text-decoration:underline dotted}.mkts{padding:4px 0 8px 10px;font-size:13px}.mg{margin-top:8px;font-weight:600;color:var(--mut)}
+.mrow{display:flex;justify-content:space-between;gap:8px;padding:2px 0}.mrow.cur{color:var(--ac);font-weight:600}
+.pill.live{color:#fff;background:#dc2626;border-color:#dc2626}
 </style></head><body>
 <div class="top"><div><h1>Slip Engine</h1><div class="mut" id="sub">Loading…</div></div>
 <label class="mut">Bankroll <input id="bank" type="number" min="0" value="1000"></label></div>
 <div class="tabs" id="dates"></div>
 <div class="ctl mut" id="dpick"></div>
+<div class="card" id="builder" style="display:none">
+<div class="ctl"><label>Target odds <input id="bt" type="number" min="1.5" max="200" step="0.5" value="5"></label>
+<label>Search in <select id="bd"></select></label></div>
+<div class="ctl"><label>Min chance per leg % <input id="bp" type="number" min="30" max="95" value="60"></label>
+<label>Odds <select id="bo"><option value="real">Real bookmaker odds only</option><option value="est">Real where available, estimated otherwise</option></select></label>
+<button onclick="runBuilder()">Build slip</button></div>
+<div class="mut">Type the total odds you want, for example 5. The page picks the legs with the best chance of winning that reach it, one leg per match. Choose more days if one day has no good option.</div></div>
 <div class="stats" id="stats"></div>
 <div class="tabs" id="tabs"></div>
 <div class="card" id="finder" style="display:none">
@@ -72,7 +83,7 @@ SAMPLE.banker[0].legs.forEach((l,i)=>l.kickoff=["2026-12-05T15:00:00Z","2026-12-
 let D=SAMPLE,tab="banker",CUR="",DAYS=[];
 const $=i=>document.getElementById(i),esc=s=>String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const pc=x=>Math.round(x*100)+"%",f2=x=>(+x).toFixed(2);
-const TABS=[["banker","Banker slips"],["value","Value slips"],["singles","Singles"],["coverage","All matches"],["finder","Market finder"]];
+const TABS=[["banker","Banker slips"],["value","Value slips"],["singles","Singles"],["coverage","All matches"],["finder","Market finder"],["builder","Slip builder"]];
 TABS.splice(1,0,["live","Live"]);
 
 let LV={},LIVEURL="",lastSig="";const LIVE_MS=window.LIVE_MS||30000,LIVEST=["1H","2H","ET","P","BT","LIVE","INT"],FINST=["FT","AET","PEN"];
@@ -96,11 +107,55 @@ function liveMatches(){const seen={},out=[];(D.legs||[]).forEach(l=>{const v=l.f
 async function refreshLive(){if(!LIVEURL||document.visibilityState=="hidden")return;const d=CUR||new Date().toISOString().slice(0,10);
  try{const r=await fetch(LIVEURL+(LIVEURL.includes("?")?"&":"?")+"date="+d);if(!r.ok)return;const j=await r.json(),nv={};(j.fixtures||[]).forEach(x=>nv[x.id]={s:x.s,m:x.m,h:x.h,a:x.a});
   const ids=[...new Set((D.legs||[]).map(l=>l.fid).filter(Boolean))],sig=JSON.stringify(ids.map(i=>nv[i]||0));LV=nv;if(sig!==lastSig){lastSig=sig;render()}}catch(e){}}
+
+let BUILD=null;
+function cands(legs,minp,basis){const now=Date.now(),by={};
+ legs.forEach(l=>{if(l.push>0||l.p<minp)return;const t=String(l.kickoff||"").length>10?Date.parse(l.kickoff):0;if(t&&t<now)return;
+  if(basis=="est"&&!l.odds&&l.q=="model")return;const o=l.odds||(basis=="est"?1/(1.06*l.p):0);if(!o||o<1.03)return;
+  (by[mkey(l)]=by[mkey(l)]||[]).push({l,o,est:!l.odds})});
+ return Object.values(by).map(a=>{a.sort((x,y)=>y.l.p-x.l.p);const keep=[];a.forEach(x=>{if(keep.length<8&&!keep.some(k=>Math.abs(k.o-x.o)/k.o<.04))keep.push(x)});return keep}).filter(a=>a.length)}
+function dpSlip(groups,target,K){let t=target,r=null;for(let i=0;i<6;i++){r=dpCore(groups,t,K);if(!r||r.odds>=target*.995)return r;t*=1.02}return r}
+function dpCore(groups,target,K){const S=.01,B=Math.ceil(Math.log(target*1.25)/S),lo=Math.max(1,Math.round(Math.log(target)/S)-2),N=groups.length;
+ if(!N)return null;const NEG=-1e18,dp=Array.from({length:K+1},()=>new Float64Array(B+1).fill(NEG));dp[0][0]=0;
+ const ch=groups.map(()=>new Int8Array((K+1)*(B+1)));
+ groups.forEach((opts,i)=>{const ob=opts.map(x=>Math.max(1,Math.round(Math.log(x.o)/S))),olp=opts.map(x=>Math.log(x.l.p));
+  for(let k=K;k>=1;k--)for(let b=B;b>=1;b--){let best=dp[k][b],bc=0;
+   for(let j=0;j<opts.length;j++){const pb=b-ob[j];if(pb<0)continue;const v=dp[k-1][pb];if(v>NEG/2&&v+olp[j]>best){best=v+olp[j];bc=j+1}}
+   if(bc){dp[k][b]=best;ch[i][k*(B+1)+b]=bc}}});
+ let bk=0,bb=0,bv=NEG;for(let k=1;k<=K;k++)for(let b=lo;b<=B;b++)if(dp[k][b]>bv){bv=dp[k][b];bk=k;bb=b}
+ if(bv<=NEG/2)return null;const out=[];let k=bk,b=bb;
+ for(let i=N-1;i>=0&&k>0;i--){const c=ch[i][k*(B+1)+b];if(c){const x=groups[i][c-1];out.push(x);b-=Math.max(1,Math.round(Math.log(x.o)/S));k--}}
+ out.reverse();const odds=out.reduce((a,x)=>a*x.o,1),prob=out.reduce((a,x)=>a*x.l.p,1);return{legs:out,odds,prob,est:out.some(x=>x.est)}}
+const dayCache={};
+async function dayLegs(date){if(date==D.date)return D.legs||[];if(!dayCache[date]){try{const r=await fetch("slips-"+date+".json?"+Date.now());dayCache[date]=r.ok?expand(await r.json()).legs||[]:[]}catch(e){dayCache[date]=[]}}return dayCache[date]}
+async function runBuilder(){const T=Math.min(200,Math.max(1.5,+$("bt").value||5)),n=+$("bd").value||1,K=10,mp=(+$("bp").value||60)/100,basis=$("bo").value;
+ BUILD={busy:true};render();const days=(DAYS.length?DAYS.slice(0,n).map(x=>x.date):[D.date]),per=[],all=[];
+ for(const dt of days){const legs=await dayLegs(dt);all.push(...legs);const r=dpSlip(cands(legs,mp,basis),T,K);if(r)per.push({dt,...r})}
+ const comb=days.length>1?dpSlip(cands(all,mp,basis),T,K):null;
+ per.sort((a,b)=>b.prob-a.prob);BUILD={T,n,K,mp,basis,per,comb,days}; render()}
+function slipCard(r,title){const flat=r.legs.map(x=>x.l);
+ return `<div class="card"><div class="hd"><span>${title}<span class="pill">${r.legs.length} leg${r.legs.length>1?"s":""}</span>${r.est?'<span class="pill">includes estimated odds</span>':""}</span><span>${pc(r.prob)} win · ${f2(r.odds)}x</span></div>${r.legs.map(x=>leg(x.est?{...x.l,odds:null}:x.l)).join("")}
+ <div class="mut" style="margin-top:6px">${r.est?"Estimated odds are fair odds less a typical 6% margin: check the real price. ":""}At these odds you get back about ${(r.prob*r.odds).toFixed(2)} per 1 staked on average. Anything under 1.00 is a loss over time, because bookmakers keep a margin.</div></div>`}
+function builderHtml(){const B=BUILD;if(!B)return `<div class="empty">Choose your target odds and press <b>Build slip</b>.</div>`;if(B.busy)return `<div class="empty">Searching the matches…</div>`;
+ let h="";if(!B.per.length&&!B.comb)return `<div class="empty">No slip reaches ${f2(B.T)} odds from these matches with these settings. Try more days, more legs, a lower minimum chance, or estimated odds.</div>`;
+ if(B.per.length){const b=B.per[0];h+=`<div class="mut" style="margin:6px 0"><b>Best single day:</b> ${esc(dlabel(b.dt))}. All legs on one day.</div>`+slipCard(b,"Best day")}
+ if(B.comb&&(!B.per.length||B.comb.prob>B.per[0].prob*1.02))h+=`<div class="mut" style="margin:10px 0"><b>Better chance if the legs may come from different days.</b> Check that your betting site accepts legs a few days apart.</div>`+slipCard(B.comb,"Best across "+B.days.length+" days");
+ if(B.per.length>1)h+=`<div class="mut" style="margin:12px 0 4px">Other days:</div>`+B.per.slice(1).map(r=>slipCard(r,esc(dlabel(r.dt)))).join("");
+ if(B.per.length&&B.per[0].prob<.10)h=`<div class="card warn mut">Warning: the best slip wins only ${pc(B.per[0].prob)} of the time. High odds targets need many legs or risky picks.</div>`+h;
+ return h}
 function ko(s){if(!s||String(s).length<11)return"";const t=new Date(s);if(isNaN(t))return"";return t.toLocaleString([],{weekday:"short",hour:"2-digit",minute:"2-digit",hour12:false})}
-function leg(l){const e=l.edge==null?"":` <span class="${l.edge>=0?"ok":"bad"}">edge ${(l.edge*100).toFixed(1)}%</span>`;
- return `<div class="leg"><div><b>${esc(l.market)}</b> <span class="mut">${esc(l.match)}${l.league?" · "+esc(l.league):""}</span>${ko(l.kickoff)?`<span class="pill">KO ${ko(l.kickoff)}</span>`:""}${l.q=="model"?`<span class="pill">model only</span>`:""}${livePills(l)}
+const OPEN=new Set(),IDX={};
+function mkey(l){return String(l.fid||l.match)}
+function indexLegs(x){(x.legs||[]).forEach(l=>{(IDX[mkey(l)]=IDX[mkey(l)]||{})[l.market]=l})}
+function toggleMk(k){OPEN.has(k)?OPEN.delete(k):OPEN.add(k);render()}
+function panel(l){const m=IDX[mkey(l)];if(!m)return"";
+ return `<div class="mkts"><div class="mut">All markets for this match (chance · price or fair odds)</div>`+GROUPS.map(([g,ms])=>{const rows=ms.filter(k=>m[k]).map(k=>{const x=m[k];
+   return `<div class="mrow${k==l.market?" cur":""}"><span>${esc(k)}</span><span>${pc(x.p)}</span><span>${x.odds?f2(x.odds):"fair "+f2(x.fair)}${x.push>.005?" · refund "+pc(x.push):""}</span></div>`}).join("");
+  return rows?`<div class="mg">${esc(g)}</div>${rows}`:""}).join("")+`</div>`}
+function leg(l){const e=l.edge==null?"":` <span class="${l.edge>=0?"ok":"bad"}">edge ${(l.edge*100).toFixed(1)}%</span>`,k=mkey(l);
+ return `<div class="legwrap"><div class="leg"><div><b>${esc(l.market)}</b> <span class="mut mt" data-k="${esc(k)}" onclick="toggleMk(this.dataset.k)">${esc(l.match)}${l.league?" · "+esc(l.league):""} ${OPEN.has(k)?"▴":"▾"}</span>${ko(l.kickoff)?`<span class="pill">KO ${ko(l.kickoff)}</span>`:""}${l.q=="model"?`<span class="pill">model only</span>`:""}${livePills(l)}
  <div class="mut">${l.odds?"Odds "+f2(l.odds):"Fair odds "+f2(l.fair)+" (no price)"}${e}${l.push>.005?` · <span class="wa">refund if exact margin ${pc(l.push)}</span>`:""}</div></div>
- <div style="text-align:right"><b>${pc(l.p)}</b><div class="bar"><i style="width:${l.p*100}%"></i></div></div></div>`}
+ <div style="text-align:right"><b>${pc(l.p)}</b><div class="bar"><i style="width:${l.p*100}%"></i></div></div></div>${OPEN.has(k)?panel(l):""}</div>`}
 function slip(s,bank){const first=s.legs.map(l=>l.kickoff).filter(k=>k&&String(k).length>10).sort()[0];const stake=s.stake?(s.stake*bank/(D.bank||1000)).toFixed(2):0;
  return `<div class="card"><div class="hd"><span>${esc(s.kind)}<span class="pill">${s.legs.length} leg${s.legs.length>1?"s":""}</span>${first&&ko(first)?`<span class="pill">first KO ${ko(first)}</span>`:""}${s.priced?"":'<span class="pill">fair odds</span>'}</span>
  <span>${pc(s.win_prob)} win · ${f2(s.odds)}x</span></div>${s.legs.map(leg).join("")}
@@ -112,7 +167,7 @@ function renderDates(){const on=DAYS.length>1;
  $("dates").innerHTML=on?DAYS.map(x=>`<button class="${x.date==CUR?"on":""}" onclick="pick('${x.date}')">${dlabel(x.date)} · ${x.matches}</button>`).join(""):"";
  $("dpick").innerHTML=on?`<label>Pick a date <select onchange="pick(this.value)">${DAYS.map(x=>`<option value="${x.date}"${x.date==CUR?" selected":""}>${dlabel(x.date)} (${x.matches} matches)</option>`).join("")}</select></label>`:""}
 function pick(d){CUR=d;loadDay(d)}
-function expand(d){if(d.rows){d.legs=d.rows.map(([mi,k,p,pu,o])=>{const m=d.ms[mi],P=p/1000,U=pu/1000;return{fid:m.f,league:m.l,match:m.m,kickoff:m.k,q:m.q,market:d.mk[k],p:P,push:U,odds:o||null,fair:(1-U)/P,edge:o?P*o+U-1:null}})}return d}
+function expand(d){const had=!!d.rows;if(d.rows){d.legs=d.rows.map(([mi,k,p,pu,o])=>{const m=d.ms[mi],P=p/1000,U=pu/1000;return{fid:m.f,league:m.l,match:m.m,kickoff:m.k,q:m.q,market:d.mk[k],p:P,push:U,odds:o||null,fair:(1-U)/P,edge:o?P*o+U-1:null}})}indexLegs(d);return d}
 async function loadDay(d){try{const r=await fetch((d?"slips-"+d:"slips")+".json?"+Date.now());if(r.ok){D=expand(await r.json());$("bank").value=D.bank||1000}}catch(e){}setup();render();refreshLive()}
 async function load(){try{const r=await fetch("days.json?"+Date.now());if(r.ok){DAYS=(await r.json()).days||[];if(DAYS.length)CUR=DAYS[0].date}}catch(e){}try{const r=await fetch("live.json?"+Date.now());if(r.ok)LIVEURL=(await r.json()).url||""}catch(e){}await loadDay(CUR);if(LIVEURL)setInterval(refreshLive,LIVE_MS)}
 function render(){renderDates();
@@ -121,10 +176,11 @@ function render(){renderDates();
  const n=k=>(D[k]||[]).length;
  const best=(D.value||[]).concat(D.singles||[]).reduce((m,s)=>Math.max(m,...s.legs.map(l=>l.edge||0)),0);
  $("stats").innerHTML=[["Matches",D.matches],["Banker slips",n("banker")],["Leagues",new Set((D.legs||[]).map(l=>l.league)).size],["Markets checked",(D.legs||[]).length]].map(([a,b])=>`<div class="stat"><span class="mut">${a}</span><b>${b}</b></div>`).join("");
- $("tabs").innerHTML=TABS.map(([k,t])=>`<button class="${k==tab?"on":""}" onclick="tab='${k}';render()">${t}${k=="finder"?"":k=="live"?" ("+liveMatches().length+")":" ("+n(k)+")"}</button>`).join("");
- $("finder").style.display=tab=="finder"?"block":"none";
+ $("tabs").innerHTML=TABS.map(([k,t])=>`<button class="${k==tab?"on":""}" onclick="tab='${k}';render()">${t}${k=="finder"||k=="builder"?"":k=="live"?" ("+liveMatches().length+")":" ("+n(k)+")"}</button>`).join("");
+ $("finder").style.display=tab=="finder"?"block":"none";$("builder").style.display=tab=="builder"?"block":"none";
  let h="";
- if(tab=="live"){
+ if(tab=="builder"){h=builderHtml()}
+ else if(tab=="live"){
   const ms=liveMatches();
   if(!LIVEURL)h=`<div class="empty">Live scores are not switched on yet.</div>`;
   else if(!ms.length)h=`<div class="empty">No live matches right now. This page checks again every ${Math.round(LIVE_MS/1000)} seconds while it is open.</div>`;
@@ -149,6 +205,7 @@ function render(){renderDates();
  if(D.skipped&&D.skipped.length)h+=`<div class="card mut">Skipped: ${D.skipped.map(esc).join(", ")}</div>`;
  $("list").innerHTML=h}
 function setup(){
+ const bd=$("bd"),b0=bd.value;bd.innerHTML=Array.from({length:Math.max(1,DAYS.length)},(_,i)=>`<option value="${i+1}">${i==0?"Today only":i==1?"Today + next day":"Next "+(i+1)+" days"}</option>`).join("");if(b0)bd.value=b0;
  const fm=$("fm"),fl=$("fl"),m0=fm.value,l0=fl.value,lgs=[...new Set((D.legs||[]).map(l=>l.league).filter(Boolean))].sort();
  fm.innerHTML=`<option value="*">Any market (best per match)</option>`+GROUPS.map(([g,ms])=>`<optgroup label="${g}">`+ms.map(k=>`<option>${k}</option>`).join("")+`</optgroup>`).join("");
  fl.innerHTML=`<option value="*">All leagues</option>`+lgs.map(k=>`<option>${esc(k)}</option>`).join("");
