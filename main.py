@@ -1,6 +1,7 @@
 """Daily run:  python main.py [today|YYYY-MM-DD] ["League name" ...] [--days=7]
 Builds slips for several days (default 7) and writes docs/slips-DATE.json plus docs/days.json for the dashboard."""
 import sys, os, json, glob, datetime as dt, traceback
+import pandas as pd
 from config import LEAGUES, SETTINGS as S
 import data as data_api, data_free, data_csv, llm, slips, notify, tracker
 from model import DixonColes, devig
@@ -21,6 +22,22 @@ def _fit(prov, league, day):
         _FITS[k] = (None, hist) if len(hist) < need else (DixonColes(S["xi"]).fit(hist, today=hist["date"].max()), hist)
     return _FITS[k]
 
+def _carry(day, fresh):
+    """Matches that already kicked off are no longer returned as upcoming. Keep them from the earlier file, so the page does not lose them."""
+    fp = f"docs/slips-{day}.json"
+    if not os.path.exists(fp): return None
+    try: old = json.load(open(fp))
+    except Exception: return None
+    if "rows" not in old: return None
+    now, keep = pd.Timestamp.utcnow().tz_localize(None), {}
+    for i, x in enumerate(old["ms"]):
+        k = str(x.get("k") or "")
+        if x.get("f") in fresh or len(k) <= 10: continue
+        try:
+            if pd.to_datetime(k, utc=True).tz_convert(None) < now: keep[i] = x
+        except Exception: pass
+    return old, keep
+
 def write_json(day, res, all_legs, notes, skipped, bank, latest=False):
     """Compact format: a table of matches plus one small row per market, so a day with hundreds of matches stays small."""
     os.makedirs("docs", exist_ok=True)
@@ -31,9 +48,21 @@ def write_json(day, res, all_legs, notes, skipped, bank, latest=False):
             mix[l["match"]] = len(ms); ms.append(dict(m=l["match"], l=l.get("league"), k=l.get("kickoff"), f=l.get("fid"), q=l.get("q")))
         if l["market"] not in mi: mi[l["market"]] = len(mk); mk.append(l["market"])
         rows.append([mix[l["match"]], mi[l["market"]], round(l["p"] * 1000), round(l.get("push", 0) * 1000), l["odds"]])
-    matches = len({l["match"] for l in all_legs})
+    matches, coverage = len({l["match"] for l in all_legs}), list(res.get("coverage", []))
+    c = _carry(day, {l.get("fid") for l in all_legs})
+    if c:
+        old, keep = c; newi = {}
+        for i, x in keep.items(): newi[i] = len(ms); ms.append(x)
+        for r in old["rows"]:
+            if r[0] in newi:
+                name = old["mk"][r[1]]
+                if name not in mi: mi[name] = len(mk); mk.append(name)
+                rows.append([newi[r[0]], mi[name], r[2], r[3], r[4]])
+        fids = {x.get("f") for x in keep.values()}
+        coverage += [x for x in old.get("coverage", []) if x.get("fid") in fids]
+        matches += len(keep)
     payload = dict(date=str(day), generated=dt.datetime.utcnow().isoformat() + "Z", bank=bank, matches=matches, ms=ms, mk=mk, rows=rows,
-                   banker=res.get("banker", []), value=res.get("value", []), singles=res.get("singles", []), coverage=res.get("coverage", []),
+                   banker=res.get("banker", []), value=res.get("value", []), singles=res.get("singles", []), coverage=coverage,
                    notes=notes, skipped=skipped)
     for fp in ([f"docs/slips-{day}.json"] + (["docs/slips.json"] if latest else [])):
         json.dump(payload, open(fp, "w"), default=float, separators=(",", ":"))
@@ -43,7 +72,7 @@ def _fit_api(g):
     k = ("api", g["id"])
     if k not in _FITS:
         rem = data_api.REMAINING[0]
-        if rem is not None and int(rem) < 1500: _FITS[k] = (None, -1)            # protect the daily request allowance
+        if rem is not None and int(rem) < 800: _FITS[k] = (None, -1)            # protect the daily request allowance
         else:
             hist = data_api.history_id(g["id"], g["season"])
             _FITS[k] = (None, len(hist)) if len(hist) < 80 else (DixonColes(S["xi"]).fit(hist, today=hist["date"].max()), len(hist))
@@ -55,7 +84,7 @@ def run_api(day, bank=1000, only=None, latest=False):
     groups = data_api.fixtures_for_day(day)
     prices = data_api.odds_for_day(day) if groups else {}
     thin, quota, unknown, singles = [], [], 0, 0
-    for g in sorted(groups.values(), key=lambda g: -len(g["fixtures"])):
+    for g in sorted(groups.values(), key=lambda g: (g["id"] not in data_api._BY_ID, -len(g["fixtures"]))):     # well-known leagues first
         name = data_api.label(g)
         if only and name not in only: continue
         try:
@@ -76,8 +105,9 @@ def run_api(day, bank=1000, only=None, latest=False):
                 if note: notes.append(f'{f["home"]} v {f["away"]}: {note}')
         except Exception:
             traceback.print_exc(); skipped.append(f"{name} (error)")
-    if thin: skipped.append(f"{len(thin)} leagues left out for too little history")
-    if quota: skipped.append(f"{len(quota)} leagues left out to protect today's request allowance")
+    big = lambda L: [x for x in L if x in data_api.LEAGUES]
+    if thin: skipped.append(f"{len(thin)} leagues left out for too little history" + (f" (including {', '.join(big(thin))})" if big(thin) else ""))
+    if quota: skipped.append(f"{len(quota)} leagues left out to protect today's request allowance" + (f" (including {', '.join(big(quota))})" if big(quota) else ""))
     if unknown: skipped.append(f"{unknown} matches left out (no bookmaker prices and unfamiliar teams)")
     return finish(day, all_legs, notes, ok_value, skipped, bank, latest)
 
@@ -134,12 +164,18 @@ def finish(day, all_legs, notes, ok_value, skipped, bank, latest):
     return dict(date=str(day), matches=n)
 
 def write_index(day0, infos):
+    """List every day that has a saved file, not just the days built in this run, so a short refresh never hides the later days."""
     os.makedirs("docs", exist_ok=True)
-    json.dump(dict(generated=dt.datetime.utcnow().isoformat() + "Z", days=infos), open("docs/days.json", "w"))
-    for fp in glob.glob("docs/slips-*.json"):                          # keep the folder small: drop days older than yesterday
-        try:
-            if dt.date.fromisoformat(os.path.basename(fp)[6:16]) < day0 - dt.timedelta(days=1): os.remove(fp)
-        except ValueError: pass
+    days = {}
+    for fp in glob.glob("docs/slips-*.json"):
+        try: d = dt.date.fromisoformat(os.path.basename(fp)[6:16])
+        except ValueError: continue
+        if d < day0 - dt.timedelta(days=1): os.remove(fp); continue            # keep the folder small: drop days older than yesterday
+        if d >= day0:
+            try: days[str(d)] = dict(date=str(d), matches=json.load(open(fp)).get("matches", 0))
+            except Exception: pass
+    for i in infos: days[i["date"]] = i                                       # this run's fresh counts win
+    json.dump(dict(generated=dt.datetime.utcnow().isoformat() + "Z", days=[days[k] for k in sorted(days)]), open("docs/days.json", "w"))
 
 if __name__ == "__main__":
     a = [x for x in sys.argv[1:] if not x.startswith("--")]

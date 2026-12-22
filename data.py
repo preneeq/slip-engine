@@ -123,7 +123,7 @@ def fixtures_for_day(day):
     """All not-started fixtures worldwide on one day, grouped by league: {league id: {name, country, season, fixtures}}."""
     groups = {}
     for m in _get("/fixtures", dict(date=day.isoformat()), ttl=3600):
-        if m["fixture"]["status"]["short"] != "NS": continue
+        if m["fixture"]["status"]["short"] not in ("NS", "TBD"): continue
         L = m["league"]
         if any(w in _n(L["name"]) for w in EXCLUDE): continue
         g = groups.setdefault(L["id"], dict(id=L["id"], name=L["name"], country=L["country"], season=L["season"], fixtures=[]))
