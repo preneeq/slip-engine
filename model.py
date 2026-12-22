@@ -68,6 +68,14 @@ def implied_lambdas(mp, rho):
     r = minimize(loss, np.log([1.4, 1.1]), method="Nelder-Mead", options=dict(xatol=1e-3, fatol=1e-10))
     return float(np.exp(r.x[0])), float(np.exp(r.x[1]))
 
+def market_only(od, rho=-0.05):
+    """For matches the model has no history for (cups, friendlies, new leagues): use the bookmakers' own expected goals.
+    Needs the full win/draw/win price set. Every other market (handicaps, totals, BTTS...) follows from it."""
+    mp = devig(od)
+    if not all(k in mp for k in ("Home win", "Draw", "Away win")): return None
+    lh, la = implied_lambdas(mp, rho); g = dc_grid(lh, la, rho)
+    return dict(xg=(lh, la), p=markets(g), push=pushes(g), anchored=True, known=False)
+
 class DixonColes:
     def __init__(self, xi=0.003, max_goals=10, ridge=8.0):
         self.xi, self.G, self.ridge = xi, max_goals, ridge

@@ -4,7 +4,7 @@ import sys, os, json, glob, datetime as dt, traceback
 import pandas as pd
 from config import LEAGUES, SETTINGS as S
 import data as data_api, data_free, data_csv, llm, slips, notify, tracker
-from model import DixonColes, devig
+from model import DixonColes, devig, market_only
 
 _FITS = {}      # one model per league per run, reused for every day
 
@@ -38,17 +38,18 @@ def _carry(day, fresh):
         except Exception: pass
     return old, keep
 
-def write_json(day, res, all_legs, notes, skipped, bank, latest=False):
+def write_json(day, res, all_legs, notes, skipped, bank, latest=False, na=None):
     """Compact format: a table of matches plus one small row per market, so a day with hundreds of matches stays small."""
     os.makedirs("docs", exist_ok=True)
     mk, mi, ms, mix, rows = [], {}, [], {}, []
     for l in all_legs:
         if not (0.05 <= l["p"] <= 0.97): continue                    # leave out near-impossible and near-certain legs
-        if l["match"] not in mix:
-            mix[l["match"]] = len(ms); ms.append(dict(m=l["match"], l=l.get("league"), k=l.get("kickoff"), f=l.get("fid"), q=l.get("q")))
+        key = l.get("fid") or l["match"]                                # two fixtures can share team names, so key by fixture id
+        if key not in mix:
+            mix[key] = len(ms); ms.append(dict(m=l["match"], l=l.get("league"), k=l.get("kickoff"), f=l.get("fid"), q=l.get("q")))
         if l["market"] not in mi: mi[l["market"]] = len(mk); mk.append(l["market"])
-        rows.append([mix[l["match"]], mi[l["market"]], round(l["p"] * 1000), round(l.get("push", 0) * 1000), l["odds"]])
-    matches, coverage = len({l["match"] for l in all_legs}), list(res.get("coverage", []))
+        rows.append([mix[key], mi[l["market"]], round(l["p"] * 1000), round(l.get("push", 0) * 1000), l["odds"]])
+    matches, coverage = len({l.get("fid") or l["match"] for l in all_legs}), list(res.get("coverage", []))
     c = _carry(day, {l.get("fid") for l in all_legs})
     if c:
         old, keep = c; newi = {}
@@ -63,7 +64,7 @@ def write_json(day, res, all_legs, notes, skipped, bank, latest=False):
         matches += len(keep)
     payload = dict(date=str(day), generated=dt.datetime.utcnow().isoformat() + "Z", bank=bank, matches=matches, ms=ms, mk=mk, rows=rows,
                    banker=res.get("banker", []), value=res.get("value", []), singles=res.get("singles", []), coverage=coverage,
-                   notes=notes, skipped=skipped)
+                   notes=notes, skipped=skipped, na=(na or [])[:500])
     for fp in ([f"docs/slips-{day}.json"] + (["docs/slips.json"] if latest else [])):
         json.dump(payload, open(fp, "w"), default=float, separators=(",", ":"))
     return matches
@@ -79,37 +80,42 @@ def _fit_api(g):
     return _FITS[k]
 
 def run_api(day, bank=1000, only=None, latest=False):
-    """Paid plan: take EVERY league that has a match on the day, not a fixed list."""
-    all_legs, notes, ok_value, skipped = [], [], set(), []
+    """Paid plan: take EVERY match the service lists for the day. A model is fitted where there is enough history;
+    anywhere else, matches that have bookmaker prices are still analysed from those prices. Only matches with neither are set aside."""
+    all_legs, notes, ok_value, skipped, na = [], [], set(), [], []
     groups = data_api.fixtures_for_day(day)
     prices = data_api.odds_for_day(day) if groups else {}
-    thin, quota, unknown, singles = [], [], 0, 0
+    singles, from_prices = 0, 0
     for g in sorted(groups.values(), key=lambda g: (g["id"] not in data_api._BY_ID, -len(g["fixtures"]))):     # well-known leagues first
         name = data_api.label(g)
         if only and name not in only: continue
         try:
-            m, n = _fit_api(g)
-            if m is None:
-                (quota if n < 0 else thin).append(name); continue
+            m, n = (None, 0) if g.get("noisy") else _fit_api(g)
+            why = "too little history" if n >= 0 else "request allowance protected"
             for f in g["fixtures"]:
                 od = prices.get(f["id"], {})
                 if not od and not prices and singles < 300: od = data_api.odds(f["id"]); singles += 1      # day-level prices unavailable
-                mult, note = (1.0, 1.0), ""
-                if os.environ.get("ANTHROPIC_API_KEY"):
-                    mult, note = llm.adjust(f["home"], f["away"], m.predict(f["home"], f["away"])["xg"], data_api.injuries(f["id"]))
-                pred = m.predict(f["home"], f["away"], mult, market=devig(od) if od else None, w=S["w_market"])
-                if not od and not pred["known"]: unknown += 1; continue     # no prices and a team the model has never seen
                 f.update(league=name, q="priced" if od else "model")
-                if od and pred["known"]: ok_value.add(f'{f["home"]} v {f["away"]}')
+                if m is None:                                    # no model for this competition
+                    pred = market_only(od) if od else None
+                    if pred is None:
+                        na.append(dict(m=f'{f["home"]} v {f["away"]}', l=name, k=f["kickoff"], f=f["id"], r=f"no bookmaker prices and {why}")); continue
+                    from_prices += 1
+                else:
+                    mult, note = (1.0, 1.0), ""
+                    if os.environ.get("ANTHROPIC_API_KEY"):
+                        mult, note = llm.adjust(f["home"], f["away"], m.predict(f["home"], f["away"])["xg"], data_api.injuries(f["id"]))
+                    pred = m.predict(f["home"], f["away"], mult, market=devig(od) if od else None, w=S["w_market"])
+                    if not od and not pred["known"]:
+                        na.append(dict(m=f'{f["home"]} v {f["away"]}', l=name, k=f["kickoff"], f=f["id"], r="no bookmaker prices and unfamiliar teams")); continue
+                    if od and pred["known"]: ok_value.add(f'{f["home"]} v {f["away"]}')
+                    if note: notes.append(f'{f["home"]} v {f["away"]}: {note}')
                 all_legs += slips.legs_for(f, pred["p"], od, pred["push"])
-                if note: notes.append(f'{f["home"]} v {f["away"]}: {note}')
         except Exception:
             traceback.print_exc(); skipped.append(f"{name} (error)")
-    big = lambda L: [x for x in L if x in data_api.LEAGUES]
-    if thin: skipped.append(f"{len(thin)} leagues left out for too little history" + (f" (including {', '.join(big(thin))})" if big(thin) else ""))
-    if quota: skipped.append(f"{len(quota)} leagues left out to protect today's request allowance" + (f" (including {', '.join(big(quota))})" if big(quota) else ""))
-    if unknown: skipped.append(f"{unknown} matches left out (no bookmaker prices and unfamiliar teams)")
-    return finish(day, all_legs, notes, ok_value, skipped, bank, latest)
+    if from_prices: skipped.append(f"{from_prices} matches analysed from bookmaker prices alone (no model for their competition)")
+    if na: skipped.append(f"{len(na)} matches seen but not analysed: no prices and not enough history (listed at the bottom of the page)")
+    return finish(day, all_legs, notes, ok_value, skipped, bank, latest, na)
 
 def run(day, bank=1000, only=None, latest=False):
     if os.environ.get("PROVIDER") == "apifootball": return run_api(day, bank, only, latest)
@@ -143,15 +149,15 @@ def run(day, bank=1000, only=None, latest=False):
                 traceback.print_exc(); skipped.append(f"{league} (error)")
     return finish(day, all_legs, notes, ok_value, skipped, bank, latest)
 
-def finish(day, all_legs, notes, ok_value, skipped, bank, latest):
+def finish(day, all_legs, notes, ok_value, skipped, bank, latest, na=None):
     if not all_legs:
-        n = write_json(day, {}, [], notes, skipped, bank, latest)
+        n = write_json(day, {}, [], notes, skipped, bank, latest, na)
         notify.telegram(f"No modelled fixtures for {day}." + (f" Skipped: {', '.join(skipped)}" if skipped else ""))
         return dict(date=str(day), matches=n)
     res = slips.build(all_legs, bank, ok_value)
     try: tracker.log(day, res)
     except Exception as e: print("tracker could not save:", e)
-    n = write_json(day, res, all_legs, notes, skipped, bank, latest)
+    n = write_json(day, res, all_legs, notes, skipped, bank, latest, na)
     msg = [f"*Slips for {day}* – {n} matches"]
     for k in ("banker", "value", "singles"):
         msg += [slips.fmt(s) for s in res[k]]

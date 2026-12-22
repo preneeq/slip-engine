@@ -116,7 +116,7 @@ def injuries(fixture_id):
 
 
 # ---------------- discovery: use every league the API lists for the day ----------------
-EXCLUDE = ("friendl", "u17", "u18", "u19", "u20", "u21", "u23", "youth", "reserve", "academy")     # thin or unpriced; skipped
+EXCLUDE = ("friendl", "u17", "u18", "u19", "u20", "u21", "u23", "youth", "reserve", "academy")     # no model is fitted for these (too little useful history), but priced matches still appear
 _BY_ID = {c["id"]: n for n, c in LEAGUES.items()}
 
 def fixtures_for_day(day):
@@ -125,8 +125,7 @@ def fixtures_for_day(day):
     for m in _get("/fixtures", dict(date=day.isoformat()), ttl=3600):
         if m["fixture"]["status"]["short"] not in ("NS", "TBD"): continue
         L = m["league"]
-        if any(w in _n(L["name"]) for w in EXCLUDE): continue
-        g = groups.setdefault(L["id"], dict(id=L["id"], name=L["name"], country=L["country"], season=L["season"], fixtures=[]))
+        g = groups.setdefault(L["id"], dict(id=L["id"], name=L["name"], country=L["country"], season=L["season"], fixtures=[], noisy=any(w in _n(L["name"]) for w in EXCLUDE)))
         g["fixtures"].append(dict(id=m["fixture"]["id"], home=m["teams"]["home"]["name"], away=m["teams"]["away"]["name"], kickoff=m["fixture"]["date"]))
     return groups
 

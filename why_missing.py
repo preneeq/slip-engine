@@ -19,9 +19,8 @@ print(f'Found: {m["teams"]["home"]["name"]} v {m["teams"]["away"]["name"]} | {L[
 print(f'Status: {st} ({m["fixture"]["status"]["long"]}) | kickoff {m["fixture"]["date"]}')
 why = []
 if st not in ("NS", "TBD"): why.append(f"it is not an upcoming match any more (status {st}: started, finished, postponed or cancelled)")
-if any(x in data._n(L["name"]) for x in data.EXCLUDE): why.append("the league name matches the excluded list (friendlies, youth or reserve competitions)")
 hist = data.history_id(L["id"], L["season"]); print(f"Past matches available for the model: {len(hist)} (needs 80)")
-if len(hist) < 80: why.append("not enough past matches in this league for the model")
+if len(hist) < 80: print("This competition has too little history for a model, so the match is analysed from bookmaker prices only")
 else:
     teams = set(hist.home) | set(hist.away)
     for t in (m["teams"]["home"]["name"], m["teams"]["away"]["name"]):
@@ -36,4 +35,5 @@ if os.path.exists(fp):
     on = any(h in n.lower() and w in n.lower() for n in names)
     print(f"Saved page data for {day}: {'THE MATCH IS ON THE PAGE' if on else 'match not in the saved page data'} | skipped notes: {page.get('skipped')}")
 else: print(f"No saved page file {fp} on this computer. Open the page on GitHub and read the grey Skipped box instead.")
+if len(hist) < 80 and not px: why.append("no bookmaker prices and too little history: it is listed under 'seen but not analysed' at the bottom of the page")
 print("\nLikely reason:", "; ".join(why) if why else "none found here. If it is still missing on the page, the last run probably ran before the match was listed, or the quota guard skipped the league. Run the workflow again and check the Skipped box.")

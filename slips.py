@@ -27,13 +27,13 @@ def build(all_legs, bank=1000, valueable=None):
     valueable: set of matches allowed to produce value slips (data-quality gate)."""
     by_match = {}
     all_legs = [l for l in all_legs if not l.get("push")]     # whole-number handicaps can be refunded: finder only, not automatic slips
-    for l in all_legs: by_match.setdefault(l["match"], []).append(l)
+    for l in all_legs: by_match.setdefault(l.get("fid") or l["match"], []).append(l)
     n = S["legs_per_slip"]
     bankers = [max((l for l in ls if ls[0].get("q") != "model" and S["banker_p"] <= l["p"] <= S.get("banker_max_p", 1.0) and l["market"] not in ("Home or Away",)),
                    key=lambda l: l["p"], default=None) for ls in by_match.values()]
     bankers = sorted([b for b in bankers if b], key=lambda l: -l["p"])
     vals = [max((l for l in ls if l["edge"] is not None and S["min_edge"] <= l["edge"] <= S.get("max_edge", 0.15) and l["p"] >= 0.30),
-                key=lambda l: l["edge"], default=None) for m, ls in by_match.items() if valueable is None or m in valueable]
+                key=lambda l: l["edge"], default=None) for m, ls in by_match.items() if valueable is None or ls[0]["match"] in valueable]
     vals = sorted([v for v in vals if v], key=lambda l: -l["edge"]) if S.get("show_value", False) else []
     # coverage pick: the single best-supported selection for every match, banker or not
     def _cov(l):   # prefer a real value pick (edge over threshold and a sensible chance), otherwise the likeliest outcome

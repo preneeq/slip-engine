@@ -203,6 +203,8 @@ function render(){renderDates();
  if(!h)h=`<div class="empty">${tab=="value"?"Value picks are switched off: backtests on three leagues found no profitable edge over the bookmakers. Use the Banker slips and compare prices on your betting site.":tab=="finder"?"No match meets this filter today. Lower the minimum chance or try another market.":"Nothing to show with these filters."}</div>`;
  if(D.notes&&D.notes.length)h+=`<div class="card mut"><b>News adjustments</b><br>${D.notes.map(esc).join("<br>")}</div>`;
  if(D.skipped&&D.skipped.length)h+=`<div class="card mut">Skipped: ${D.skipped.map(esc).join(", ")}</div>`;
+ if(D.na&&D.na.length){const q=($("qs").value||"").toLowerCase().trim(),A=D.na.filter(x=>!q||(x.m+" "+x.l).toLowerCase().includes(q));
+  h+=`<details class="card mut"><summary>${A.length} match${A.length==1?"":"es"} seen but not analysed (no bookmaker prices and not enough history)</summary>${A.slice(0,300).map(x=>`<div style="padding:3px 0">${esc(x.m)} · ${esc(x.l)}${ko(x.k)?" · KO "+ko(x.k):""} <span class="pill">${esc(x.r)}</span></div>`).join("")}</details>`}
  $("list").innerHTML=h}
 function setup(){
  const bd=$("bd"),b0=bd.value;bd.innerHTML=Array.from({length:Math.max(1,DAYS.length)},(_,i)=>`<option value="${i+1}">${i==0?"Today only":i==1?"Today + next day":"Next "+(i+1)+" days"}</option>`).join("");if(b0)bd.value=b0;
